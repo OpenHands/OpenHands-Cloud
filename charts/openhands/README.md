@@ -14,7 +14,7 @@ render. See [Automations chart configuration](#automations-chart-configuration).
 
 ## Prerequisites
 
-- Kubernetes 1.19+
+- Kubernetes 1.27+ (the app's CronJobs set `timeZone`, which is stable from 1.27)
 - Helm 3.18.4 (CI baseline; older versions are not qualified here), or compatible Helm 4
 - Ingress controller (recommended: Traefik)
 - A TLS solution for certificates (recommended: cert-manager)
@@ -22,6 +22,10 @@ render. See [Automations chart configuration](#automations-chart-configuration).
 ### Hardware prerequisites
 
 - Profile the application's resource usage (CPU, memory) to establish the minimum required specifications for the cluster.
+
+## Scheduled jobs run in UTC
+
+The app's seven CronJobs (`budgetMaintenance`, `maintenanceTasks`, `appConversationStartTaskClean`, `proactiveConvoClean`, `resendSync`, `gitlabWebhookInstallation`, `enrichUserInteractionData`) set `timeZone: Etc/UTC`, so each `schedule` is read in UTC whatever time zone the cluster's controller runs in. To run a job at a local time, write its schedule in UTC. A UTC schedule does not follow daylight saving time.
 
 ## Configuration
 
