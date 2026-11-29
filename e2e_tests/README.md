@@ -213,6 +213,8 @@ Three credential sets are required before any test run:
 
 The New User is not federated to GitHub. At the start of a run the Keycloak admin looks up the user matching `KEYCLOAK_NEW_USER_EMAIL` and resets its password, creating the Keycloak-native user with the configured username on the first run against an instance. The user keeps one Keycloak `sub` per instance because the app's OAuth V2 login links accounts by it: a recreated user would be matched by email instead, which the app refuses once more than one account shares the email. Playwright drives Keycloak's local Sign-In form (bypassing the "Log in with GitHub" social button) and completes the app's TOS / onboarding flow when the app shows it, producing a browser session for the test projects to reuse. To exercise the first-login path again, delete the e2e account through the Super Admin API (`DELETE /api/admin/users/{user_id}`); the next run recreates it.
 
+**Member fixture user.** A spec that needs a second person in an organization does not create one. It adds the member fixture user, `e2e-member@e2e.example.com` (`MEMBER_FIXTURE_EMAIL` in `utils/config.ts`), to its own throwaway org with `provisionUser` and acts as that user with the org-bound API key the call returns; `008-managed-key-ownership.spec.ts` does this. The account needs no credentials and never signs in through the browser. The server creates it on the first run against an instance and reuses it afterwards. To reset it, find its `user_id` with `GET /api/admin/directory/users?q=e2e-member@e2e.example.com` and delete the account through the Super Admin API (`DELETE /api/admin/users/{user_id}`); the next run recreates it. A 409 response says what still blocks the delete, for example a sandbox the user started.
+
 ### Login flows
 
 The app has two login pages, chosen by `feature_flags.enable_oauth_v2_login` in `/api/v1/web-client/config` (the instance's **OAuth V2 login** option):
@@ -307,13 +309,14 @@ The suite runs against shared, long-lived instances, so every run must leave the
 | Layer | Where | Deletes | Catches |
 | -- | -- | -- | -- |
 | Per spec (primary) | `afterAll` / `afterEach` with a `Cleanup` (`utils/cleanup.ts`) | Exactly the IDs the spec created | Normal runs, including failed tests and retries |
-| Global teardown | `teardown:global` (`tests/setup/global.teardown.ts`) | Every `e2eOrgName` org tagged with this run's ID | A spec whose own cleanup failed |
-| Global setup | `setup:global` (`tests/setup/global.setup.ts`) | `e2eOrgName` orgs from other runs older than 2 hours | Runs that crashed before teardown |
+| Global teardown | `teardown:global` (`tests/setup/global.teardown.ts`) | Every `e2eOrgName` org and `e2eUserEmail` user tagged with this run's ID | A spec whose own cleanup failed |
+| Global setup | `setup:global` (`tests/setup/global.setup.ts`) | `e2eOrgName` orgs and `e2eUserEmail` users from other runs older than 2 hours | Runs that crashed before teardown |
 
 Rules for specs that create data:
 
 - Call `cleanup.defer(label, fn)` right after each create and `await cleanup.run()` in `afterAll` (or `afterEach` for per-test data). Steps run newest-first, so children are deleted before their parents. A failing step is logged and never fails the test.
 - Name orgs with `e2eOrgName(label)` (`utils/org-management.ts`). It adds a timestamp and `run-<E2E_RUN_ID>`, which is how the global setup and teardown recognize leftovers. `playwright.config.ts` sets `E2E_RUN_ID` once per run, and every worker inherits it.
+- Do not create a user when the member fixture user will do (see [Credential roles](#credential-roles)). A spec that has to create one, because it deletes or suspends that user, builds the address with `e2eUserEmail(label)` (`utils/org-management.ts`). The address sits under `e2e.example.com` and carries a timestamp and `run-<E2E_RUN_ID>`, which is how the global setup and teardown recognize a leftover user. Delete the user in the spec's `Cleanup` and check the response; `013-super-admin-dashboard.spec.ts` does this.
 - The global sweeps need `SUPER_ADMIN_API_KEY` and the Super Admin directory API. They skip without the key, never run against production, and never fail the run. Add sweeps for other kinds of leaked data to the same two files.
 - `--no-deps` skips the global setup and teardown, so a run with it cleans up only through the specs' own hooks.
 
