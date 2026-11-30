@@ -1,0 +1,47 @@
+suite: automation datadog env
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: disables tracing and telemetry by default
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "false"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_INSTRUMENTATION_TELEMETRY_ENABLED
+            value: "false"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_AGENT_HOST
+            value: "datadog-agent.all-hands-system.svc.cluster.local"
+
+  - it: enables tracing and points at the agent when datadog.enabled is true
+    set:
+      datadog.enabled: true
+      datadog.env: prod
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_ENABLED
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_AGENT_HOST
+            value: "datadog-agent.all-hands-system.svc.cluster.local"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_ENV
+            value: prod
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_INSTRUMENTATION_TELEMETRY_ENABLED
+            value: "false"

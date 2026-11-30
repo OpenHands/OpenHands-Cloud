@@ -1665,6 +1665,7 @@ automation:
 
   # Datadog configuration
   datadog:
+    enabled: false
     env: "dev"
   
   # Env vars passed directly to the container (overrides defaults)
