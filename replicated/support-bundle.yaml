@@ -183,6 +183,7 @@ spec:
             custom_sandbox_image_enabled: repl{{ ConfigOption "custom_sandbox_image_enabled" | mustToJson }}
             custom_sandbox_image_repository: repl{{ ConfigOption "custom_sandbox_image_repository" | mustToJson }}
             custom_sandbox_image_tag: repl{{ ConfigOption "custom_sandbox_image_tag" | mustToJson }}
+            custom_sandbox_image_pull_secret_name: repl{{ ConfigOption "custom_sandbox_image_pull_secret_name" | mustToJson }}
             custom_sandbox_image_registry_server: repl{{ ConfigOption "custom_sandbox_image_registry_server" | mustToJson }}
             custom_sandbox_image_registry_username: repl{{ ConfigOption "custom_sandbox_image_registry_username" | mustToJson }}
             sandbox_init_image: repl{{ ConfigOption "sandbox_init_image" | mustToJson }}

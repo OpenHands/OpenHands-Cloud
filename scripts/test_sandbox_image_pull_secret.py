@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def render(config):
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml") as values:
-        yaml.safe_dump({"config": config}, values)
+        yaml.safe_dump({"automation": {"enabled": False}, "config": config}, values)
         values.flush()
         return subprocess.run(
             [
