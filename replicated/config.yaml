@@ -1556,7 +1556,7 @@ spec:
           required: true
         - name: custom_sandbox_image_tag
           title: Sandbox Image Tag
-          help_text: Image tag, e.g. X.X.X-python. Leave blank to use the agent-server tag this release ships with.
+          help_text: Image tag, e.g. X.X.X-python.
           type: text
           when: 'repl{{ ConfigOptionEquals "custom_sandbox_image_enabled" "1" }}'
         - name: custom_sandbox_image_registry_server
