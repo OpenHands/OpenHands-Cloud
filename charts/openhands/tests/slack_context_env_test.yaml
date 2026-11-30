@@ -33,6 +33,16 @@ tests:
           path: spec.template.spec.containers[0].env[?(@.name=="SLACK_CONTEXT_MODE")].value
           value: mention_only
 
+  - it: preserves an empty override for the runtime legacy fallback
+    set:
+      slack.enabled: true
+      slack.contextMode: requester_only
+      env.SLACK_CONTEXT_MODE: ""
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="SLACK_CONTEXT_MODE")].value
+          value: ""
+
   - it: omits the mode when Slack is disabled
     asserts:
       - notExists:
