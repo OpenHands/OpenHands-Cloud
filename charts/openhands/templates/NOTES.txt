@@ -14,8 +14,8 @@ is in {{ $.Values.keycloak.externalDatabase.database }}_backup_{{ regexFind "26\
 {{ end }}
 {{- end }}
 {{- end }}
-{{- /* Same name rule as the minio subchart's minio.fullname helper.
-ponytail: standalone (Deployment) only; distributed mode on emptyDir is not a supported layout. */ -}}
+{{- /* Same name rule as the minio subchart's minio.fullname helper. Checks only
+the standalone Deployment: distributed mode without persistence is not a supported layout. */ -}}
 {{- if and .Values.minio.enabled .Release.IsUpgrade (not .Values.minio.persistence.enabled) }}
 {{- $minioName := .Values.minio.fullnameOverride | default (ternary .Release.Name (printf "%s-minio" .Release.Name) (contains "minio" .Release.Name)) }}
 {{- $minio := lookup "apps/v1" "Deployment" .Release.Namespace $minioName }}
