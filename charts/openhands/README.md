@@ -69,6 +69,37 @@ The runtime-api image must support `RUNTIME_INIT_IMAGE`; older images ignore the
 setting. If initialization fails after an override, restore a reachable,
 compatible image and recreate the affected sandbox pod.
 
+### Sandbox pod labels and annotations
+
+Set `runtime-api.sandboxPodLabels` and `runtime-api.sandboxPodAnnotations` to
+add metadata to every sandbox pod, for example to select them in a logging or
+monitoring stack.
+
+```yaml
+runtime-api:
+  sandboxPodLabels:
+    team: ml
+    example.com/cost-center: "1234"
+  sandboxPodAnnotations:
+    example.com/owner: platform
+```
+
+Values are rendered as strings. runtime-api sets `runtime_id`, `session_id`,
+`api_key_name` and the CRI-O user-namespace annotation itself; those keys are
+ignored with a warning in the runtime-api log. Sandbox selectors, cleanup and
+warm-pool claims depend on them, so they cannot be overridden. To make sandboxes
+evictable during node drains, use
+[sandbox disruption budgets](#sandbox-disruption-budgets) instead.
+
+Metadata applies to sandbox pods created after the change, including warm pods
+as the pool refills. Existing pods, and paused sandboxes when they resume, keep
+their current metadata. Invalid label keys or values stop runtime-api and its
+cleanup jobs at startup, with the offending key in the log; the previous
+runtime-api pod keeps serving until the configuration is fixed.
+
+The runtime-api image must support `RUNTIME_POD_LABELS` and
+`RUNTIME_POD_ANNOTATIONS`; older images ignore them.
+
 ### License
 
 An upcoming release will enforce the OpenHands Enterprise license through
