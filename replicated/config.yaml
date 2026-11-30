@@ -1559,6 +1559,7 @@ spec:
           help_text: Image tag, e.g. vX.X.X
           type: text
           when: 'repl{{ ConfigOptionEquals "custom_sandbox_image_enabled" "1" }}'
+          required: true
         - name: custom_sandbox_image_registry_server
           title: Registry Server
           help_text: |
