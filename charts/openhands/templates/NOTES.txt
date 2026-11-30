@@ -14,6 +14,23 @@ is in {{ $.Values.keycloak.externalDatabase.database }}_backup_{{ regexFind "26\
 {{ end }}
 {{- end }}
 {{- end }}
+{{- /* Same name rule as the minio subchart's minio.fullname helper.
+ponytail: standalone (Deployment) only; distributed mode on emptyDir is not a supported layout. */ -}}
+{{- if and .Values.minio.enabled .Release.IsUpgrade (not .Values.minio.persistence.enabled) }}
+{{- $minioName := .Values.minio.fullnameOverride | default (ternary .Release.Name (printf "%s-minio" .Release.Name) (contains "minio" .Release.Name)) }}
+{{- $minio := lookup "apps/v1" "Deployment" .Release.Namespace $minioName }}
+{{- range (dig "spec" "template" "spec" "containers" list $minio) }}
+{{- $hasGomaxprocs := false }}
+{{- range (.env | default list) }}{{- if eq .name "GOMAXPROCS" }}{{- $hasGomaxprocs = true }}{{- end }}{{- end }}
+{{- if and (eq .name "minio") (not $hasGomaxprocs) }}
+WARNING: this upgrade replaces the bundled MinIO pod to set GOMAXPROCS.
+minio.persistence.enabled is false, so MinIO stores objects in an emptyDir
+volume, and Kubernetes deletes them with the old pod. Back up any objects you
+need before you upgrade. See "Upgrading Bundled MinIO" in the chart README.
+
+{{ end }}
+{{- end }}
+{{- end }}
 {{- $agentCanvas := index .Values "agent-canvas" }}
 {{- if and $agentCanvas.enabled .Release.IsUpgrade (not $agentCanvas.staticServer.lockToCloud) $agentCanvas.staticServer.lockToCloudConfigMap }}
 {{- $live := lookup "v1" "ConfigMap" .Release.Namespace "agent-canvas-config" }}
