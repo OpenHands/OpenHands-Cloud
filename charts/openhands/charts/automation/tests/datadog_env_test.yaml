@@ -40,6 +40,16 @@ tests:
           content:
             name: DD_ENV
             value: prod
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_SERVICE
+            value: automation
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DD_TRACE_AGENT_PORT
+            value: "8126"
       - notContains:
           path: spec.template.spec.containers[0].env
           content:
