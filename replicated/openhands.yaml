@@ -900,6 +900,12 @@ spec:
         global:
           agentServerImage:
             repository: 'repl{{ ConfigOption "custom_sandbox_image_repository" }}'
+    # A blank tag keeps the chart's global.agentServerImage.tag.
+    - when: '{{repl and (ConfigOptionEquals "custom_sandbox_image_enabled" "1") (ne (ConfigOption "custom_sandbox_image_tag") "") }}'
+      recursiveMerge: true
+      values:
+        global:
+          agentServerImage:
             tag: 'repl{{ ConfigOption "custom_sandbox_image_tag" }}'
     # Skipped when blank: the runtime-api rejects an empty RUNTIME_INIT_IMAGE.
     - when: '{{repl ne (ConfigOption "sandbox_init_image") "" }}'
