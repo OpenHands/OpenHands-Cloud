@@ -5,8 +5,12 @@ import {
   type APIResponse,
 } from "@playwright/test";
 
-import { runUser, superAdminApiKey } from "../utils/config";
-import { createOrg, provisionUser } from "../utils/org-management";
+import {
+  MEMBER_FIXTURE_EMAIL,
+  runUser,
+  superAdminApiKey,
+} from "../utils/config";
+import { createOrg, e2eOrgName, provisionUser } from "../utils/org-management";
 
 interface CurrentUser {
   id: string;
@@ -123,7 +127,6 @@ test.describe.serial("managed LLM key ownership @managed-key", () => {
     test.setTimeout(12 * 60_000);
 
     const suffix = `${Date.now()}`;
-    const secondaryEmail = `managed-key-e2e+${suffix}@openhands.dev`;
     let originalOrgId: string | null = null;
     let orgId: string | null = null;
     let secondaryRequest: APIRequestContext | null = null;
@@ -142,7 +145,7 @@ test.describe.serial("managed LLM key ownership @managed-key", () => {
 
       const adminKey = superAdminApiKey();
       const org = await createOrg(baseURL || "", adminKey, {
-        name: `managed-key-e2e-${suffix}`,
+        name: e2eOrgName("managed key"),
         contact_name: "Managed Key E2E",
         contact_email: "managed-key-e2e@openhands.dev",
       });
@@ -159,16 +162,23 @@ test.describe.serial("managed LLM key ownership @managed-key", () => {
         },
       );
       expect(owner.user_id).toBe(me.id);
+      // The member is the long-lived fixture user, not a new account per
+      // run: provisioning adds it to this org and returns a key bound to it.
       const secondary: ProvisionedUser = await provisionUser(
         baseURL || "",
         adminKey,
         orgId,
         {
-          email: secondaryEmail,
+          email: MEMBER_FIXTURE_EMAIL,
           role: "member",
           api_key_name: `managed-key-e2e-member-${suffix}`,
         },
-      );
+      ).catch((error: unknown) => {
+        throw new Error(
+          `could not provision the member fixture user ${MEMBER_FIXTURE_EMAIL} ` +
+            `(see "Member fixture user" in the README): ${error}`,
+        );
+      });
 
       await json<Organization>(
         await page.request.post(`/api/organizations/${orgId}/switch`),
