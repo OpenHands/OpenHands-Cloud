@@ -67,6 +67,18 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "duplicateEmailCheck.*want boolean"
+  - it: rejects an environment override with incorrect Slack context mode casing
+    set:
+      env.SLACK_CONTEXT_MODE: Mention_Only
+    asserts:
+      - failedTemplate:
+          errorPattern: "env/SLACK_CONTEXT_MODE"
+  - it: rejects an environment override with whitespace in the Slack context mode
+    set:
+      env.SLACK_CONTEXT_MODE: "mention_only "
+    asserts:
+      - failedTemplate:
+          errorPattern: "env/SLACK_CONTEXT_MODE"
   - it: rejects a storage backend the app does not support
     set:
       filestore.type: local
