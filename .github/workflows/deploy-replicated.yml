@@ -23,9 +23,18 @@ on:
         type: string
         required: false
         default: "25"
+      dora_env:
+        description: "Datadog DORA environment to report this deploy to; empty skips reporting"
+        type: string
+        required: false
+        default: ""
     secrets:
       kots_password:
         required: true
+      dd_api_key:
+        required: false
+      dd_app_key:
+        required: false
   workflow_dispatch:
     inputs:
       instance:
@@ -59,6 +68,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Record start time
+        id: start
+        run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
+
       - name: Deploy
         env:
           # Public external IP + firewall rule on tcp:30000, so no tunnel or
@@ -87,3 +100,18 @@ jobs:
             echo "| Admin console | https://admin.${INSTANCE}.staging.all-hands-testing.dev:30000 |"
             echo "| App | https://app.${INSTANCE}.staging.all-hands-testing.dev |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report to DORA
+        if: always() && inputs.dora_env != ''
+        continue-on-error: true
+        env:
+          DD_API_KEY: ${{ secrets.dd_api_key }}
+          DD_APP_KEY: ${{ secrets.dd_app_key }}
+          DORA_ENV: ${{ inputs.dora_env }}
+          RESULT: ${{ job.status }}
+          DEPLOYMENT_ID: gha-replicated-${{ inputs.instance }}-${{ github.run_id }}-${{ github.run_attempt }}
+          STARTED_AT: ${{ steps.start.outputs.at }}
+          COMMIT_SHA: ${{ github.sha }}
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+          VERSION: ${{ inputs.kots_cursor }}
+        run: scripts/dora_report.sh

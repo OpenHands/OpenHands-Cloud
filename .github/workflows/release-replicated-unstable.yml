@@ -121,8 +121,11 @@ jobs:
     with:
       instance: unstable
       kots_cursor: ${{ needs.release.outputs.kots_cursor }}
+      dora_env: replicated-unstable
     secrets:
       kots_password: ${{ secrets.KOTS_PASSWORD_UNSTABLE }}
+      dd_api_key: ${{ secrets.DD_API_KEY }}
+      dd_app_key: ${{ secrets.DD_APP_KEY }}
 
   e2e:
     name: E2E Replicated
