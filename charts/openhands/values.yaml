@@ -12,7 +12,7 @@ image:
   repository: ghcr.io/openhands/enterprise-server
   # You must use a stable, semver tag. Do not use sha-based tags.
   # If you are hotfixing, you MUST create a patch release and use the semver tag.
-  tag: 1.99.0
+  tag: 1.103.0
 
 # OpenHands Enterprise license from Customer Center. Set a license key, or an
 # offline license file if this install can't reach Customer Center. An upcoming
@@ -914,6 +914,25 @@ minio:
     limits:
       memory: 512Mi
       cpu: 100m
+  # Go sizes GOMAXPROCS from the host's cores, not the CPU limit. Above ~200
+  # cores MinIO's own config check fails and root access stays off.
+  # The first upgrade with this default replaces the MinIO pod. Kubernetes
+  # deletes its stored objects when persistence.enabled is false.
+  # The minio subchart renders this value, so .Values here is minio's own.
+  environment:
+    GOMAXPROCS: >-
+      {{- $limits := (.Values.resources | default dict).limits -}}
+      {{- $cpu := $limits.cpu | default "" | toString -}}
+      {{- if not $cpu -}}
+      {{- else if hasSuffix "m" $cpu -}}{{ ceil (divf (trimSuffix "m" $cpu) 1000) }}
+      {{- else -}}{{ ceil (float64 $cpu) }}
+      {{- end -}}
+    # MinIO requires at least GOMAXPROCS / 2 transition workers. An empty
+    # value lets MinIO use its own configuration when 100 workers suffice.
+    MINIO_API_TRANSITION_WORKERS: >-
+      {{- $procs := tpl (.Values.environment.GOMAXPROCS | default "") $ | atoi -}}
+      {{- $minimum := div $procs 2 -}}
+      {{- if gt $minimum 100 -}}{{ $minimum }}{{- end -}}
 
 # Opt-in alternative to the bundled MinIO. RustFS speaks S3, so point the app at
 # it with the ordinary filestore values — no separate wiring:
@@ -1648,6 +1667,7 @@ automation:
 
   # Datadog configuration
   datadog:
+    enabled: false
     env: "dev"
   
   # Env vars passed directly to the container (overrides defaults)
@@ -1694,7 +1714,7 @@ global:
   # either of those for per-use exceptions; set it here to move them together.
   agentServerImage:
     repository: ghcr.io/openhands/agent-server
-    tag: 1.63.1-python
+    tag: 1.65.0-python
   # Fusey-enabled variant of the agent-server image, used by the derived fuse
   # warm pool (runtime-api warmRuntimes.fuse). Its tag is not pinned separately:
   # it is <agentServerImage.tag>-fusey<version>, so it cannot drift from the
