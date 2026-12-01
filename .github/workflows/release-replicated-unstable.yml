@@ -124,7 +124,7 @@ jobs:
       dora_env: replicated-unstable
     secrets:
       kots_password: ${{ secrets.KOTS_PASSWORD_UNSTABLE }}
-      dd_api_key: ${{ secrets.DD_API_KEY }}
+      dd_api_key: ${{ secrets.CD_VISIBILITY_DD_API_KEY }}
       dd_app_key: ${{ secrets.CD_VISIBILITY_DD_APP_KEY }}
 
   e2e:
