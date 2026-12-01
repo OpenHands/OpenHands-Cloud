@@ -19,6 +19,8 @@ SERVICE="${SERVICE:-openhands}"
 FAILURE_REASON=""
 [ -z "${FAILURE_FILE:-}" ] || [ ! -f "$FAILURE_FILE" ] || FAILURE_REASON=$(head -n1 "$FAILURE_FILE")
 RELEASE_FAILURE='^(preflights failed|upgrade-failed|instance reported the deploy|timed out waiting for cursor|timed out waiting for the app to report ready|deployed but unhealthy|config rejected|cursor [0-9]+ not deployable)'
+# A gateway error or no reply means kotsadm was unreachable, not that it rejected the release.
+GATEWAY_ERROR='^[^:]+: (HTTP (000|5[0-9][0-9])|<empty response>)'
 
 if [ "$RESULT" = "cancelled" ]; then
   echo "Deploy was cancelled; not reported to DORA"
@@ -67,7 +69,7 @@ case "$code" in
 esac
 
 if [ "$RESULT" != "success" ]; then
-  if [[ "$FAILURE_REASON" =~ $RELEASE_FAILURE ]]; then
+  if [[ "$FAILURE_REASON" =~ $RELEASE_FAILURE ]] && ! [[ "$FAILURE_REASON" =~ $GATEWAY_ERROR ]]; then
     patch_deployment "$DEPLOYMENT_ID" '{"change_failure": true}'
     echo "Marked $DEPLOYMENT_ID as a change failure"
   else

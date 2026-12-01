@@ -127,6 +127,7 @@ RELEASE_FAILURES = [
     "timed out waiting for the app to report ready",
     "deployed but unhealthy: [...]",
     "config rejected: HTTP 400 — new release likely added a required item with no default",
+    "config rejected: required config item llm_api_key is missing — new release likely added a required item with no default",
     "cursor 491 not deployable: unknown",
 ]
 PROCESS_FAILURES = [
@@ -136,6 +137,9 @@ PROCESS_FAILURES = [
     "start-upgrade-service rejected: <empty response>",
     "deploy rejected: HTTP 500",
     "deploy rejected: config rejected by the upstream proxy",
+    "config rejected: HTTP 502 — new release likely added a required item with no default",
+    "config rejected: HTTP 000 curl: (28) timed out — new release likely added a required item with no default",
+    "config rejected: <empty response> — new release likely added a required item with no default",
 ]
 
 
