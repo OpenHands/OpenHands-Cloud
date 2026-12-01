@@ -177,6 +177,14 @@ def test_a_past_cursor_is_refused_as_a_rollback(kots):
     assert "rolling back needs the admin console" in r.stdout
 
 
+def test_a_failure_writes_its_message_to_the_failure_file(kots, tmp_path):
+    failure = tmp_path / "deploy-failure"
+    kots["extra_env"]["FAILURE_FILE"] = str(failure)
+    kots["past"] = [{"updateCursor": CURSOR, "sequence": 95}]
+    assert kots["run"]().returncode == 1
+    assert failure.read_text().startswith(f"cursor {CURSOR} was deployed before")
+
+
 def test_an_empty_preflight_result_does_not_claim_preflights_passed(kots):
     """Verified against unstable: .result is "" on every sequence, healthy ones
     included, so the gate must report that rather than printing a pass."""

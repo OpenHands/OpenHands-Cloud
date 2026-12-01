@@ -6,14 +6,24 @@
 #   COMMIT_SHA=<sha> REPOSITORY_URL=https://github.com/OpenHands/OpenHands-Cloud \
 #   VERSION=<kots cursor> scripts/dora_report.sh
 #
-# Every deploy becomes a DORA deployment. A failed deploy is marked a change
-# failure. A successful deploy whose previous deploy to the same environment was
-# a change failure is linked to it as the rollforward remediation.
+# Every finished deploy becomes a DORA deployment; a cancelled one is not
+# reported. A failed deploy is a change failure only when the instance rejected
+# the release, judged from the message replicated_deploy.sh wrote to
+# FAILURE_FILE. A successful deploy whose previous deploy to the same
+# environment was a change failure is linked to it as the rollforward remediation.
 set -euo pipefail
 
 : "${DD_API_KEY:?}" "${DD_APP_KEY:?}" "${DORA_ENV:?}" "${RESULT:?}" "${DEPLOYMENT_ID:?}"
 : "${STARTED_AT:?}" "${COMMIT_SHA:?}" "${REPOSITORY_URL:?}" "${VERSION:?}"
 SERVICE="${SERVICE:-openhands}"
+FAILURE_REASON=""
+[ -z "${FAILURE_FILE:-}" ] || [ ! -f "$FAILURE_FILE" ] || FAILURE_REASON=$(head -n1 "$FAILURE_FILE")
+RELEASE_FAILURE='^(preflights failed|upgrade-failed|instance reported the deploy|timed out waiting for cursor|timed out waiting for the app to report ready|deployed but unhealthy|config rejected|cursor [0-9]+ not deployable)'
+
+if [ "$RESULT" = "cancelled" ]; then
+  echo "Deploy was cancelled; not reported to DORA"
+  exit 0
+fi
 API="${DD_API_URL:-https://api.us5.datadoghq.com}"
 FINISHED_AT="${FINISHED_AT:-$(date +%s)}"
 # Datadog indexes a new deployment asynchronously, so an update right after the
@@ -57,8 +67,12 @@ case "$code" in
 esac
 
 if [ "$RESULT" != "success" ]; then
-  patch_deployment "$DEPLOYMENT_ID" '{"change_failure": true}'
-  echo "Marked $DEPLOYMENT_ID as a change failure"
+  if [[ "$FAILURE_REASON" =~ $RELEASE_FAILURE ]]; then
+    patch_deployment "$DEPLOYMENT_ID" '{"change_failure": true}'
+    echo "Marked $DEPLOYMENT_ID as a change failure"
+  else
+    echo "Deploy failed before the release reached the instance; not a change failure"
+  fi
   exit 0
 fi
 

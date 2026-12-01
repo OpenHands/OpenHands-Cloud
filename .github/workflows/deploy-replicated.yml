@@ -81,6 +81,7 @@ jobs:
           KOTS_PASSWORD: ${{ secrets.kots_password || secrets[format('KOTS_PASSWORD_{0}', inputs.instance)] }}
           KOTS_CURSOR: ${{ inputs.kots_cursor }}
           TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+          FAILURE_FILE: ${{ runner.temp }}/deploy-failure
         run: scripts/replicated_deploy.sh
 
       - name: Summary
@@ -114,4 +115,5 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
           REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
           VERSION: ${{ inputs.kots_cursor }}
+          FAILURE_FILE: ${{ runner.temp }}/deploy-failure
         run: scripts/dora_report.sh

@@ -119,22 +119,62 @@ def test_every_deploy_is_created_with_its_id_times_and_commit(api):
                             "repository_url": "https://github.com/OpenHands/OpenHands-Cloud"}
 
 
-def test_failed_deploy_is_marked_a_change_failure_on_the_plural_path(api):
-    assert run(api, "failure").returncode == 0
+RELEASE_FAILURES = [
+    "preflights failed: [...]",
+    "upgrade-failed",
+    "instance reported the deploy of cursor 491 (sequence 110) failed",
+    "timed out waiting for cursor 491 to deploy; last state: pending",
+    "timed out waiting for the app to report ready",
+    "deployed but unhealthy: [...]",
+    "config rejected: HTTP 400 — new release likely added a required item with no default",
+    "cursor 491 not deployable: unknown",
+]
+PROCESS_FAILURES = [
+    "login to https://admin.example:30000 returned HTTP 503",
+    "cursor 491 was deployed before and the instance has moved past it",
+    "cursor 491 never became an available update for openhands",
+    "start-upgrade-service rejected: <empty response>",
+    "deploy rejected: HTTP 500",
+    "deploy rejected: config rejected by the upstream proxy",
+]
+
+
+def failed_run(api, tmp_path, reason, **extra):
+    if reason is None:
+        return run(api, "failure", FAILURE_FILE=str(tmp_path / "missing"), **extra)
+    f = tmp_path / "deploy-failure"
+    f.write_text(reason + "\n")
+    return run(api, "failure", FAILURE_FILE=str(f), **extra)
+
+
+@pytest.mark.parametrize("reason", RELEASE_FAILURES)
+def test_a_rejected_release_is_marked_a_change_failure(api, tmp_path, reason):
+    assert failed_run(api, tmp_path, reason).returncode == 0
+    assert [path for path, _ in patches(api)] == [f"/api/v2/dora/deployments/{CURRENT}"]
+
+
+@pytest.mark.parametrize("reason", PROCESS_FAILURES + [None])
+def test_a_deploy_process_failure_is_recorded_but_not_a_change_failure(api, tmp_path, reason):
+    assert failed_run(api, tmp_path, reason).returncode == 0
+    assert [(m, p) for m, p, _ in api["requests"]] == [("POST", "/api/v2/dora/deployment")]
+
+
+def test_failed_deploy_is_marked_a_change_failure_on_the_plural_path(api, tmp_path):
+    assert failed_run(api, tmp_path, RELEASE_FAILURES[2]).returncode == 0
     assert patches(api) == [(f"/api/v2/dora/deployments/{CURRENT}", {"data": {
         "id": CURRENT, "type": "dora_deployment_patch_request",
         "attributes": {"change_failure": True}}})]
 
 
-def test_failure_update_retries_while_the_new_deployment_is_not_indexed(api):
+def test_failure_update_retries_while_the_new_deployment_is_not_indexed(api, tmp_path):
     api["patch_404s"] = 2
-    assert run(api, "failure").returncode == 0
+    assert failed_run(api, tmp_path, RELEASE_FAILURES[2]).returncode == 0
     assert len(patches(api)) == 3
 
 
-def test_failure_update_gives_up_after_the_attempt_budget(api):
+def test_failure_update_gives_up_after_the_attempt_budget(api, tmp_path):
     api["patch_404s"] = 5
-    proc = run(api, "failure", PATCH_ATTEMPTS="3")
+    proc = failed_run(api, tmp_path, RELEASE_FAILURES[2], PATCH_ATTEMPTS="3")
     assert proc.returncode != 0
     assert len(patches(api)) == 3
     assert "not found after 3 attempts" in proc.stdout
@@ -169,24 +209,24 @@ def test_success_lists_only_this_service_and_environment(api):
     assert lists[0]["data"]["attributes"]["query"] == "service:openhands env:replicated-unstable"
 
 
-def test_rejected_create_fails_without_further_calls(api):
+def test_rejected_create_fails_without_further_calls(api, tmp_path):
     api["create_status"] = 403
-    proc = run(api, "failure")
+    proc = failed_run(api, tmp_path, RELEASE_FAILURES[2])
     assert proc.returncode != 0
     assert len(api["requests"]) == 1
 
 
-def test_update_error_other_than_not_found_fails_without_retrying(api):
+def test_update_error_other_than_not_found_fails_without_retrying(api, tmp_path):
     api["patch_status"] = 500
-    proc = run(api, "failure")
+    proc = failed_run(api, tmp_path, RELEASE_FAILURES[2])
     assert proc.returncode != 0
     assert len(patches(api)) == 1
     assert "returned HTTP 500" in proc.stdout
 
 
-def test_cancelled_deploy_is_marked_a_change_failure(api):
+def test_a_cancelled_deploy_is_not_reported(api):
     assert run(api, "cancelled").returncode == 0
-    assert [path for path, _ in patches(api)] == [f"/api/v2/dora/deployments/{CURRENT}"]
+    assert api["requests"] == []
 
 
 def test_previous_deploy_is_the_latest_by_start_time_not_api_order(api):
@@ -224,6 +264,9 @@ def test_report_step_runs_after_failed_deploys_and_never_fails_the_job():
     assert step["continue-on-error"] is True
     assert step["env"]["RESULT"] == "${{ job.status }}"
     assert step["run"] == "scripts/dora_report.sh"
+    steps = yaml.safe_load(DEPLOY_WORKFLOW.read_text())["jobs"]["deploy"]["steps"]
+    deploy = steps[names.index("Deploy")]
+    assert deploy["env"]["FAILURE_FILE"] == step["env"]["FAILURE_FILE"]
 
 
 def test_unstable_release_reports_to_its_own_dora_environment():

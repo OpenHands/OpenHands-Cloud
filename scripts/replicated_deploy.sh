@@ -22,7 +22,8 @@ UP="$KOTS_BASE/api/v1/upgrade-service/app/$APP"
 DS="$KOTS_BASE/api/v1/app/$APP"
 JAR="$(mktemp)"; ERR="$(mktemp)"; trap 'rm -f "$JAR" "$ERR"' EXIT
 
-fail() { echo "::error::$*"; exit 1; }
+# FAILURE_FILE, when set, receives the failure message for the DORA report step.
+fail() { echo "::error::$*"; [ -z "${FAILURE_FILE:-}" ] || printf '%s\n' "$*" > "$FAILURE_FILE"; exit 1; }
 # %{stderr} keeps the status code out of the body. $ERR holds the last call's
 # code plus any curl error, which is all why() has to go on when a body is empty.
 api()  { curl -sS -k --max-time "${TMO:-30}" -b "$JAR" -c "$JAR" -w '%{stderr}HTTP %{http_code}' "$@" 2>"$ERR"; }
