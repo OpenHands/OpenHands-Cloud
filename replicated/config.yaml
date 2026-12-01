@@ -1575,8 +1575,11 @@ spec:
           required: false
           validation:
             regex:
-              pattern: '^$|^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$'
-              message: Use a Kubernetes Secret name (lowercase letters, digits, dots or hyphens).
+              # A Kubernetes Secret name other than sandbox-image-pull-secret. RE2 has
+              # no lookahead, so the exclusion is spelled out one character at a time;
+              # scripts/test_sandbox_image_pull_secret.py generates and checks it.
+              pattern: '^$|^(?:[a-rt-z0-9](?:[a-z0-9.-]*[a-z0-9])?|s(?:[b-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|a(?:[a-mo-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|n(?:[a-ce-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|d(?:[ac-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|b(?:[a-np-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|o(?:[a-wy-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|x(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.][a-z0-9.-]*[a-z0-9]|-(?:[a-hj-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|i(?:[a-ln-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|m(?:[b-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|a(?:[a-fh-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|g(?:[a-df-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|e(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.][a-z0-9.-]*[a-z0-9]|-(?:[a-oq-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|p(?:[a-tv-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|u(?:[a-km-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|l(?:[a-km-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|l(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.][a-z0-9.-]*[a-z0-9]|-(?:[a-rt-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|s(?:[a-df-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|e(?:[a-bd-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|c(?:[a-qs-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|r(?:[a-df-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|e(?:[a-su-z0-9](?:[a-z0-9.-]*[a-z0-9])?|[.-][a-z0-9.-]*[a-z0-9]|t[a-z0-9.-]*[a-z0-9])?)?)?)?)?))?)?)?)?))?)?)?)?)?))?)?)?)?)?)?)?)$'
+              message: Use a Kubernetes Secret name (lowercase letters, digits, dots or hyphens) other than sandbox-image-pull-secret, which is reserved for the static registry credentials.
         - name: custom_sandbox_image_registry_server
           title: Registry Server
           help_text: |

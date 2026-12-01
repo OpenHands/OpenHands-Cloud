@@ -1080,12 +1080,27 @@ in the namespace where sandbox pods run (`openhands` by default; the runtime-api
 `sandbox_namespace` / `K8S_NAMESPACE` setting can change it).
 
 Use a distinct name such as `sandbox-ecr-credentials`. The name
-`sandbox-image-pull-secret` is reserved for the chart-managed static credentials.
-When switching from static credentials, create the new Secret first; the old
-chart-managed Secret is removed on upgrade. OpenHands references the external
-Secret but does not create, update, or refresh its contents. Keep its name stable
-so a credential controller can rotate its data without another OHE deployment.
-Existing running sandboxes do not need a restart for a new image pull credential.
+`sandbox-image-pull-secret` is reserved for the chart-managed static credentials;
+the Admin Console and the chart both reject it. When switching from static
+credentials, create the new Secret first; the old chart-managed Secret is removed
+on the next deploy. OpenHands references the external Secret but does not create,
+update, or refresh its contents. Keep its name stable so a credential controller
+can rotate its data without another OHE deployment. Clearing the field returns to
+the static credentials and leaves the external Secret in place.
+
+New sandboxes, warm ones included, use the Secret selected when they are created.
+Running sandboxes do not need a restart. A sandbox created before the switch keeps
+pointing at the previous Secret: it restarts normally while its image is still on
+the node, but cannot pull that image again once the previous Secret is gone.
+
+On an Embedded Cluster install, run `kubectl` from `sudo ./openhands shell` on the
+node, for example:
+
+```bash
+kubectl -n openhands create secret docker-registry sandbox-ecr-credentials \
+  --docker-server=<account>.dkr.ecr.<region>.amazonaws.com \
+  --docker-username=AWS --docker-password="$(aws ecr get-login-password --region <region>)"
+```
 
 For plain Helm installs, the equivalent runtime-api value is:
 
