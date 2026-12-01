@@ -9,12 +9,17 @@ import os
 import socket
 import subprocess
 import threading
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+import yaml
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts/dora_report.sh"
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/dora_report.sh"
+DEPLOY_WORKFLOW = ROOT / ".github/workflows/deploy-replicated.yml"
+UNSTABLE_WORKFLOW = ROOT / ".github/workflows/release-replicated-unstable.yml"
 CURRENT = "gha-replicated-unstable-200-1"
 
 
@@ -55,14 +60,15 @@ def make_handler(state):
             if state["patch_404s"] > 0:
                 state["patch_404s"] -= 1
                 return self.reply(404, {"errors": ["Not found"]})
-            return self.reply(202)
+            return self.reply(state["patch_status"])
 
     return H
 
 
 @pytest.fixture
 def api():
-    state = {"requests": [], "create_status": 202, "listed": [], "patch_404s": 0}
+    state = {"requests": [], "create_status": 202, "listed": [], "patch_404s": 0,
+             "patch_status": 202}
     server = HTTPServer(("127.0.0.1", free_port()), make_handler(state))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     state["url"] = f"http://127.0.0.1:{server.server_port}"
@@ -168,3 +174,60 @@ def test_rejected_create_fails_without_further_calls(api):
     proc = run(api, "failure")
     assert proc.returncode != 0
     assert len(api["requests"]) == 1
+
+
+def test_update_error_other_than_not_found_fails_without_retrying(api):
+    api["patch_status"] = 500
+    proc = run(api, "failure")
+    assert proc.returncode != 0
+    assert len(patches(api)) == 1
+    assert "returned HTTP 500" in proc.stdout
+
+
+def test_cancelled_deploy_is_marked_a_change_failure(api):
+    assert run(api, "cancelled").returncode == 0
+    assert [path for path, _ in patches(api)] == [f"/api/v2/dora/deployments/{CURRENT}"]
+
+
+def test_previous_deploy_is_the_latest_by_start_time_not_api_order(api):
+    api["listed"] = [
+        deployment("gha-replicated-unstable-150-1", "2026-11-30T12:00:00Z", True),
+        deployment("gha-replicated-unstable-100-1", "2026-11-30T10:00:00Z", False),
+    ]
+    assert run(api, "success").returncode == 0
+    assert [path for path, _ in patches(api)] == [
+        "/api/v2/dora/deployments/gha-replicated-unstable-150-1"]
+
+
+def test_success_searches_the_30_days_before_the_deploy_finished(api):
+    assert run(api, "success").returncode == 0
+    body = next(body for method, path, body in api["requests"]
+                if (method, path) == ("POST", "/api/v2/dora/deployments"))
+    attrs = body["data"]["attributes"]
+
+    def iso(ts):
+        return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    assert (attrs["from"], attrs["to"]) == (iso(1796150600 - 30 * 86400), iso(1796150600))
+
+
+def report_step():
+    steps = yaml.safe_load(DEPLOY_WORKFLOW.read_text())["jobs"]["deploy"]["steps"]
+    names = [step.get("name") for step in steps]
+    return names, steps[names.index("Report to DORA")]
+
+
+def test_report_step_runs_after_failed_deploys_and_never_fails_the_job():
+    names, step = report_step()
+    assert names.index("Report to DORA") > names.index("Deploy")
+    assert step["if"] == "always() && inputs.dora_env != ''"
+    assert step["continue-on-error"] is True
+    assert step["env"]["RESULT"] == "${{ job.status }}"
+    assert step["run"] == "scripts/dora_report.sh"
+
+
+def test_unstable_release_reports_to_its_own_dora_environment():
+    deploy = yaml.safe_load(UNSTABLE_WORKFLOW.read_text())["jobs"]["deploy"]
+    assert deploy["with"]["dora_env"] == "replicated-unstable"
+    assert deploy["secrets"]["dd_api_key"] == "${{ secrets.DD_API_KEY }}"
+    assert deploy["secrets"]["dd_app_key"] == "${{ secrets.DD_APP_KEY }}"
