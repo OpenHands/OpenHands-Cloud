@@ -1991,3 +1991,16 @@ spec:
             own user management system.
           type: bool
           default: "0"
+        - name: request_rate_limit_per_second
+          title: Request Rate Limit Per Client IP (requests per second)
+          help_text: >-
+            Requests per second the app accepts from one client IP before it
+            delays them. Above double this rate it answers 429 "Too many requests".
+            Behind a reverse proxy all users share one IP, so raise this if users
+            see that error.
+          type: text
+          default: "10"
+          validation:
+            regex:
+              pattern: '^[1-9][0-9]*$'
+              message: Must be a positive number of requests per second
