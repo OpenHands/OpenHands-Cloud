@@ -230,4 +230,4 @@ def test_unstable_release_reports_to_its_own_dora_environment():
     deploy = yaml.safe_load(UNSTABLE_WORKFLOW.read_text())["jobs"]["deploy"]
     assert deploy["with"]["dora_env"] == "replicated-unstable"
     assert deploy["secrets"]["dd_api_key"] == "${{ secrets.DD_API_KEY }}"
-    assert deploy["secrets"]["dd_app_key"] == "${{ secrets.DD_APP_KEY }}"
+    assert deploy["secrets"]["dd_app_key"] == "${{ secrets.CD_VISIBILITY_DD_APP_KEY }}"
