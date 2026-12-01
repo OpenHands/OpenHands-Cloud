@@ -24,6 +24,11 @@ def collectors():
             "charts/openhands",
             "--set",
             "automation.enabled=true",
+            # Enabling Automations needs a package store and a durable database.
+            "--set",
+            "automation.filestore.type=s3",
+            "--set",
+            "postgresql.primary.persistence.enabled=true",
             "--show-only",
             "templates/troubleshoot/secrets.yaml",
         ],
