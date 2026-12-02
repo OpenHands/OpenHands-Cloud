@@ -1,0 +1,28 @@
+suite: app server probe timeouts
+templates:
+  - deployment.yaml
+  - litellm-config-script.yaml
+tests:
+  - it: gives liveness and readiness probes a 5s timeout by default
+    asserts:
+      - template: deployment.yaml
+        equal:
+          path: spec.template.spec.containers[0].livenessProbe.timeoutSeconds
+          value: 5
+      - template: deployment.yaml
+        equal:
+          path: spec.template.spec.containers[0].readinessProbe.timeoutSeconds
+          value: 5
+  - it: honors overridden probe timeouts
+    set:
+      deployment.livenessProbe.timeoutSeconds: 10
+      deployment.readinessProbe.timeoutSeconds: 3
+    asserts:
+      - template: deployment.yaml
+        equal:
+          path: spec.template.spec.containers[0].livenessProbe.timeoutSeconds
+          value: 10
+      - template: deployment.yaml
+        equal:
+          path: spec.template.spec.containers[0].readinessProbe.timeoutSeconds
+          value: 3

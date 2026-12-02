@@ -113,6 +113,11 @@ deployment:
       cpu: 100m
     limits:
       memory: 3Gi
+  # Seconds; Kubernetes' 1s default restarts pods on brief event-loop stalls.
+  livenessProbe:
+    timeoutSeconds: 5
+  readinessProbe:
+    timeoutSeconds: 5
 
 # Affinity for the pods this chart owns directly (the app, integrations and MCP
 # Deployments, and the maintenance CronJobs). Overrides
