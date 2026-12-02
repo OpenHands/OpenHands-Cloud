@@ -378,6 +378,12 @@ spec:
     runtime-api:
       enabled: true
       replicaCount: 1
+      sandboxPodLabels:
+        team: c3-observability
+        example.com/cost-center: "1234"
+        session_id: should-be-ignored
+      sandboxPodAnnotations:
+        example.com/owner: platform-team
       autoscaling:
         enabled: false
       # ADMIN_PASSWORD comes from a secretKeyRef, so a password change needs a
