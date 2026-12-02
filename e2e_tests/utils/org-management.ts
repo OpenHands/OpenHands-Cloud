@@ -117,11 +117,8 @@ export async function createOrg(
 }
 
 /**
- * Name of the API key provisioned for a user in ``orgId``.
- *
- * The server returns a user's existing key when the key name matches, and
- * that key stays bound to the org it was first made for. One name per org
- * gives each org its own key.
+ * One key name per org. The server returns a user's existing key for a
+ * matching name, and that key stays bound to the org it was first made for.
  */
 export function orgApiKeyName(orgId: string): string {
   return `e2e-org-${orgId}`;
@@ -133,8 +130,7 @@ export function orgApiKeyName(orgId: string): string {
  *
  * The target org is supplied via the ``X-Org-Id`` header. The call is
  * idempotent: re-running for an existing user only ensures org membership and
- * returns the user's existing API key of that name. The key is named for the
- * org unless the payload sets a name, so the returned key belongs to ``orgId``.
+ * returns the existing API key. The key name defaults to one per org.
  */
 export async function provisionUser(
   baseUrl: string,

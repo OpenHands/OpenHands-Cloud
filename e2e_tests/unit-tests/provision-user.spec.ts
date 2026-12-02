@@ -36,9 +36,7 @@ test.describe("provisionUser against a stand-in provision endpoint", () => {
     requests = [];
   });
 
-  // The server returns a user's existing key when the key name matches, and
-  // that key stays bound to the org it was first made for. A name shared
-  // across orgs would hand a later org a key for an earlier one.
+  // A name shared across orgs would hand a later org the key of an earlier one.
   test("asks for a key named for the target org", async () => {
     await provisionUser(baseUrl, "admin", "org-a", { email: "a@e2e" });
     await provisionUser(baseUrl, "admin", "org-b", { email: "a@e2e" });
