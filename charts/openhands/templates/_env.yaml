@@ -26,10 +26,6 @@
 - name: OPENHANDS_AZURE_DEVOPS_SERVICE_CLS
   value: {{ .Values.appConfig.OPENHANDS_AZURE_DEVOPS_SERVICE_CLS }}
 {{- end }}
-- name: OPENHANDS_MCP_CONFIG_CLS
-  value: {{ .Values.appConfig.OPENHANDS_MCP_CONFIG_CLS }}
-- name: OPENHANDS_EXPERIMENT_MANAGER_CLS
-  value: {{ .Values.appConfig.OPENHANDS_EXPERIMENT_MANAGER_CLS }}
 {{- if ne .Values.dailyConversationLimit nil }}
 - name: OH_DAILY_CONVERSATION_LIMIT
   value: {{ .Values.dailyConversationLimit | quote }}
@@ -72,10 +68,6 @@
 
 - name: FILE_STORE_PATH
   value: {{ .Values.filestore.bucket }}
-- name: SANDBOX_KEEP_RUNTIME_ALIVE
-  value: 'true'
-- name: SANDBOX_CLOSE_DELAY
-  value: "1800"
 {{- if eq .Values.filestore.type "s3" }}
 {{- /* Empty endpoint targets the bundled MinIO when it is deployed, otherwise
        real AWS (boto3 uses the regional endpoint). */}}
