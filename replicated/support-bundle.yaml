@@ -244,3 +244,4 @@ spec:
             keycloak_sso_session_idle_timeout: repl{{ ConfigOption "keycloak_sso_session_idle_timeout" | mustToJson }}
             keycloak_sso_session_max_lifespan: repl{{ ConfigOption "keycloak_sso_session_max_lifespan" | mustToJson }}
             oem_user_creation_flow_enabled: repl{{ ConfigOption "oem_user_creation_flow_enabled" | mustToJson }}
+            request_rate_limit_per_second: repl{{ ConfigOption "request_rate_limit_per_second" | mustToJson }}

@@ -44,7 +44,7 @@ on:
         default: '.appVersion'
         type: string
       fusey_version:
-        description: 'Optional fusey version (e.g. 0.0.15) to set as global.fuseyImage.version in the umbrella and runtime-api values files. runtime-api passes the FUSEY_VERSION pinned in its fusey-image.env so the chart cannot drift from the image runtime-api built.'
+        description: 'Optional fusey version (e.g. 0.0.16) to set as global.fuseyImage.version in the umbrella and runtime-api values files. runtime-api passes the FUSEY_VERSION pinned in its fusey-image.env so the chart cannot drift from the image runtime-api built.'
         required: false
         default: ''
         type: string

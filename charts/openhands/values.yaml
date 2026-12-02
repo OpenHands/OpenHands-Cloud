@@ -12,7 +12,7 @@ image:
   repository: ghcr.io/openhands/enterprise-server
   # You must use a stable, semver tag. Do not use sha-based tags.
   # If you are hotfixing, you MUST create a patch release and use the semver tag.
-  tag: 1.101.1
+  tag: 1.103.0
 
 # OpenHands Enterprise license from Customer Center. Set a license key, or an
 # offline license file if this install can't reach Customer Center. An upcoming
@@ -40,14 +40,11 @@ autoscaling:
 
 appConfig:
   OPENHANDS_CONFIG_CLS: "server.config.SaaSServerConfig"
-  OPENHANDS_CONVERSATION_VALIDATOR_CLS: "storage.saas_conversation_validator.SaasConversationValidator"
   OPENHANDS_GITHUB_SERVICE_CLS: "integrations.github.github_service.SaaSGitHubService"
   OPENHANDS_GITLAB_SERVICE_CLS: "integrations.gitlab.gitlab_service.SaaSGitLabService"
   OPENHANDS_BITBUCKET_SERVICE_CLS: "integrations.bitbucket.bitbucket_service.SaaSBitBucketService"
   OPENHANDS_BITBUCKET_DATA_CENTER_SERVICE_CLS: "integrations.bitbucket_data_center.bitbucket_dc_service.SaaSBitbucketDCService"
   OPENHANDS_AZURE_DEVOPS_SERVICE_CLS: "integrations.azure_devops.azure_devops_service.SaaSAzureDevOpsService"
-  OPENHANDS_MCP_CONFIG_CLS: "server.mcp.mcp_config.SaaSOpenHandsMCPConfig"
-  OPENHANDS_EXPERIMENT_MANAGER_CLS: "experiments.experiment_manager.SaaSExperimentManager"
   POSTHOG_CLIENT_KEY: "1234abcd"
 
 # Maximum conversations a user may start per UTC day. null leaves the
@@ -150,7 +147,6 @@ env:
   EMAIL_CHANGE_ENABLED: "false"
   OH_WEB_CLIENT_EMAIL_CHANGE_ENABLED: "false"
   HIDE_PERSONAL_WORKSPACES: "true"
-  DISABLE_WAITLIST: "true"
   SANDBOX_REMOTE_RUNTIME_API_TIMEOUT: "60"
   # How the app addresses a sandbox. Must agree with the runtime-api's
   # RUNTIME_BASE_URL / RUNTIME_URL_SEPARATOR pair below, which is what names
@@ -453,6 +449,8 @@ sessions:
 slack:
   enabled: false
   clientId: ""
+  # Context for new native Slack conversations.
+  contextMode: legacy
 
 stripe:
   enabled: false
@@ -912,6 +910,25 @@ minio:
     limits:
       memory: 512Mi
       cpu: 100m
+  # Go sizes GOMAXPROCS from the host's cores, not the CPU limit. Above ~200
+  # cores MinIO's own config check fails and root access stays off.
+  # The first upgrade with this default replaces the MinIO pod. Kubernetes
+  # deletes its stored objects when persistence.enabled is false.
+  # The minio subchart renders this value, so .Values here is minio's own.
+  environment:
+    GOMAXPROCS: >-
+      {{- $limits := (.Values.resources | default dict).limits -}}
+      {{- $cpu := $limits.cpu | default "" | toString -}}
+      {{- if not $cpu -}}
+      {{- else if hasSuffix "m" $cpu -}}{{ ceil (divf (trimSuffix "m" $cpu) 1000) }}
+      {{- else -}}{{ ceil (float64 $cpu) }}
+      {{- end -}}
+    # MinIO requires at least GOMAXPROCS / 2 transition workers. An empty
+    # value lets MinIO use its own configuration when 100 workers suffice.
+    MINIO_API_TRANSITION_WORKERS: >-
+      {{- $procs := tpl (.Values.environment.GOMAXPROCS | default "") $ | atoi -}}
+      {{- $minimum := div $procs 2 -}}
+      {{- if gt $minimum 100 -}}{{ $minimum }}{{- end -}}
 
 # Opt-in alternative to the bundled MinIO. RustFS speaks S3, so point the app at
 # it with the ordinary filestore values — no separate wiring:
@@ -1646,6 +1663,7 @@ automation:
 
   # Datadog configuration
   datadog:
+    enabled: false
     env: "dev"
   
   # Env vars passed directly to the container (overrides defaults)
@@ -1692,7 +1710,7 @@ global:
   # either of those for per-use exceptions; set it here to move them together.
   agentServerImage:
     repository: ghcr.io/openhands/agent-server
-    tag: 1.65.0-python
+    tag: 1.66.0-python
   # Fusey-enabled variant of the agent-server image, used by the derived fuse
   # warm pool (runtime-api warmRuntimes.fuse). Its tag is not pinned separately:
   # it is <agentServerImage.tag>-fusey<version>, so it cannot drift from the
@@ -1702,7 +1720,7 @@ global:
   # release this chart pins.
   fuseyImage:
     repository: ghcr.io/openhands/agent-server-fusey
-    version: 0.0.15
+    version: 0.0.16
   security:
     # This allows using the bitnamilegacy image repo.
     # See: https://github.com/bitnami/containers/issues/83267
