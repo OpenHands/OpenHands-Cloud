@@ -38,6 +38,11 @@ defaultAPIKeySecretName: default-api-key
 # Ignored if env.K8S_NAMESPACE is set.
 sandbox_namespace: ""
 
+# Extra labels/annotations on every sandbox pod (RUNTIME_POD_LABELS/_ANNOTATIONS).
+# runtime_id, session_id and api_key_name are set by runtime-api and ignored here.
+sandboxPodLabels: {}
+sandboxPodAnnotations: {}
+
 # Mount a trust-manager / user-supplied CA bundle into the runtime-api pod and
 # point the Python TLS stack (httpx + requests) at it. Required when the
 # runtime ingress serves a cert signed by a CA that isn't in the OS trust
