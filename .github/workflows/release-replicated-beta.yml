@@ -173,8 +173,10 @@ jobs:
     with:
       instance: beta
       kots_cursor: ${{ needs.beta.outputs.kots_cursor }}
+      dora_env: replicated-beta
     secrets:
       kots_password: ${{ secrets.KOTS_PASSWORD_BETA }}
+      dd_api_key: ${{ secrets.CD_VISIBILITY_DD_API_KEY }}
 
   e2e:
     name: E2E Replicated
