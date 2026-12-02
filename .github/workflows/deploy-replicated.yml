@@ -33,8 +33,6 @@ on:
         required: true
       dd_api_key:
         required: false
-      dd_app_key:
-        required: false
   workflow_dispatch:
     inputs:
       instance:
@@ -81,7 +79,6 @@ jobs:
           KOTS_PASSWORD: ${{ secrets.kots_password || secrets[format('KOTS_PASSWORD_{0}', inputs.instance)] }}
           KOTS_CURSOR: ${{ inputs.kots_cursor }}
           TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
-          FAILURE_FILE: ${{ runner.temp }}/deploy-failure
         run: scripts/replicated_deploy.sh
 
       - name: Summary
@@ -103,17 +100,14 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report to DORA
-        if: always() && inputs.dora_env != ''
+        if: success() && inputs.dora_env != ''
         continue-on-error: true
         env:
           DD_API_KEY: ${{ secrets.dd_api_key }}
-          DD_APP_KEY: ${{ secrets.dd_app_key }}
           DORA_ENV: ${{ inputs.dora_env }}
-          RESULT: ${{ job.status }}
           DEPLOYMENT_ID: gha-replicated-${{ inputs.instance }}-${{ github.run_id }}-${{ github.run_attempt }}
           STARTED_AT: ${{ steps.start.outputs.at }}
           COMMIT_SHA: ${{ github.sha }}
           REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
           VERSION: ${{ inputs.kots_cursor }}
-          FAILURE_FILE: ${{ runner.temp }}/deploy-failure
         run: scripts/dora_report.sh
