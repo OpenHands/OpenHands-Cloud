@@ -29,6 +29,23 @@ for (const [state, testId] of [
   });
 }
 
+test.describe("opening an existing conversation", () => {
+  test.use({ baseURL: "http://app.test" });
+
+  test("a finished conversation opens", async ({ page }) => {
+    await page.route("http://app.test/conversation/abc", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: chatShell(
+          `<span data-testid="conversation-status-check" style="display:inline-block;width:6px;height:6px"></span>`,
+        ),
+      }),
+    );
+
+    await new ConversationPage(page).gotoConversation("abc");
+  });
+});
+
 test("a conversation with no status is not ready", async ({ page }) => {
   await showConversation(page, "");
 
