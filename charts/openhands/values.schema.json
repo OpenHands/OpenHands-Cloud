@@ -27,6 +27,16 @@
     },
     "dailyConversationLimit": { "type": ["integer", "null"] },
     "duplicateEmailCheck": { "type": "boolean" },
+    "env": {
+      "properties": {
+        "SLACK_CONTEXT_MODE": {
+          "anyOf": [
+            { "$ref": "#/properties/slack/properties/contextMode" },
+            { "const": "" }
+          ]
+        }
+      }
+    },
     "orgDefaults": {
       "type": ["object", "null"],
       "properties": {
@@ -46,6 +56,15 @@
       "properties": {
         "repository": { "type": "string", "minLength": 1 },
         "tag": { "type": "string", "minLength": 1 }
+      }
+    },
+    "slack": {
+      "type": "object",
+      "properties": {
+        "contextMode": {
+          "type": "string",
+          "enum": ["legacy", "mention_only", "requester_only"]
+        }
       }
     },
     "license": {

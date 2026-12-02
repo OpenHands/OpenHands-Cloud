@@ -93,6 +93,13 @@ kubectl -n openhands wait job/create-session-bucket \
   --for=condition=Complete --timeout=5m
 ```
 
+If ExternalDNS manages stable records, keep their ownership and exclude
+generated sandbox Ingresses from DNS publication. Keep the Ingresses for
+routing. Follow the
+[DNS and TLS guide](https://docs.openhands.dev/enterprise/k8s-install/dns-and-tls)
+and confirm that a fresh sandbox reaches `READY` over trusted HTTPS without
+creating sandbox records or ownership TXT records in your DNS provider.
+
 Assign renewal ownership when using manually provisioned TLS. The helpers use
 the fixed namespaces `openhands` and `openhands-runtimes`. The GitHub credential JSON must contain `id`, `slug`,
 `client_id`, `client_secret`, `pem` and `webhook_secret`; the bootstrap helper reads

@@ -2,7 +2,7 @@ image:
   repository: ghcr.io/openhands/runtime-api
   # You must use a stable, semver tag. Do not use sha-based tags.
   # If you are hotfixing, you MUST create a patch release and use the semver tag.
-  tag: 0.14.4
+  tag: 0.18.5
   pullPolicy: Always
 
 nameOverride: ""
@@ -64,6 +64,9 @@ env:
   INCLUDE_START_PROBE: "true"
   INCLUDE_LIVENESS_PROBE: "true"
   RUNTIME_CLASS: "sysbox-runc"
+  RUNTIME_PDB_MAX_UNAVAILABLE: "0"
+  # Needs BusyBox's shell and utilities; pulled with RUNTIME_IMAGE_PULL_SECRETS.
+  RUNTIME_INIT_IMAGE: "busybox:1.36"
 
 resources:
   limits:
@@ -289,10 +292,21 @@ warmRuntimes:
   configs: []
   # Canonical map form. Each key becomes the config name unless the entry sets
   # `name` explicitly. Maps merge cleanly across values layers.
+  # Each entry may also set resources.requests/limits.cpu/memory/ephemeral_storage
+  # and persistent_storage_size (e.g. "10Gi") when running a Runtime API version
+  # that supports named sizing templates.
+  # Set count to 0 to keep a spec discoverable with prewarming disabled.
+  # Omit count to inherit warmRuntimes.count. When upgrading from a chart
+  # that dropped an explicit zero, that entry now disables prewarming
+  # instead of inheriting the global count.
   # Set `fuse_s3_mount: true` on an entry for fusey warm pods: dormant startup,
   # /workspace FUSE-mounted from object storage instead of a PVC. Needs the
   # FUSEY_* env on runtime-api and /dev/fuse on the sandbox nodes (see the
   # device-plugin subchart).
+  # Optionally set idle_seconds to a positive integer for a named Sandbox Spec.
+  # Omission uses cleanup.idle_seconds, the deployment-wide idle timeout.
+  # Optionally set persistent_storage_size for a named Sandbox Spec's persistent
+  # workspace volume. Omission uses the Runtime API's own default volume size.
   configsByName:
     # Keep the map key stable for existing Helm overrides.
     default:
@@ -424,7 +438,7 @@ global:
   # global wins; this default only applies when rendering the subchart alone.
   agentServerImage:
     repository: ghcr.io/openhands/agent-server
-    tag: 1.62.0-python
+    tag: 1.65.0-python
   # Fusey-enabled variant of the agent-server image, used by the derived fuse
   # warm pool (runtime-api warmRuntimes.fuse). Its tag is not pinned separately:
   # it is <agentServerImage.tag>-fusey<version>, so it cannot drift from the
@@ -434,7 +448,7 @@ global:
   # release this chart pins.
   fuseyImage:
     repository: ghcr.io/openhands/agent-server-fusey
-    version: 0.0.14
+    version: 0.0.16
   security:
     # This allows using the bitnamilegacy image repo.
     # See: https://github.com/bitnami/containers/issues/83267
