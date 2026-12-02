@@ -12,7 +12,7 @@ image:
   repository: ghcr.io/openhands/enterprise-server
   # You must use a stable, semver tag. Do not use sha-based tags.
   # If you are hotfixing, you MUST create a patch release and use the semver tag.
-  tag: 1.94.0
+  tag: 1.103.0
 
 # OpenHands Enterprise license from Customer Center. Set a license key, or an
 # offline license file if this install can't reach Customer Center. An upcoming
@@ -127,12 +127,25 @@ securityContext:
   runAsNonRoot: true
 
 env:
+  # Optional organization-wide Canvas sandbox selector (off by default).
+  # Requires the matching Enterprise API and Agent Canvas frontend versions.
+  # Define named Sandbox Specs in runtime-api.warmRuntimes.configsByName first.
+  # ENABLE_SANDBOX_SELECTOR: "true"
+  # SANDBOX_TEMPLATE_ORG_CONFIG: >-
+  #   {"<org-uuid>": {"template_ids": ["v1_current", "monorepo_large"], "default_template_id": "v1_current"}}
   # Hides editing only; saved personal credentials remain usable.
   OH_ALLOW_USER_LLM_CONFIGURATION: "false"
   HIDE_BILLING_PAGE: "true"
   # Shows /super-admin. On a fresh install the first user to sign in also gets
   # the first-install setup; upgraded installs with existing users do not.
   ENABLE_SUPER_ADMIN: "true"
+  # Uses the OAuth V2 login flow (the app's /oauth/{id}/login), which still signs
+  # in through Keycloak.
+  ENABLE_OAUTH_V2_LOGIN: "true"
+  # Comma-separated emails that always hold the Super Admin role, granted when
+  # they sign in. When set, the first user is a Super Admin only if listed.
+  # Use it to guarantee or recover admin access. Empty means unset.
+  SUPER_ADMIN_EMAILS: ""
   EMAIL_CHANGE_ENABLED: "false"
   OH_WEB_CLIENT_EMAIL_CHANGE_ENABLED: "false"
   HIDE_PERSONAL_WORKSPACES: "true"
@@ -439,6 +452,8 @@ sessions:
 slack:
   enabled: false
   clientId: ""
+  # Context for new native Slack conversations.
+  contextMode: legacy
 
 stripe:
   enabled: false
@@ -495,11 +510,11 @@ uvicorn:
 
 keycloak:
   enabled: false
-  # Upstream 26.8.0 rebuilt in the Bitnami layout (github.com/OpenHands/third-party-images).
+  # Upstream 26.8.2 rebuilt in the Bitnami layout (github.com/OpenHands/third-party-images).
   image:
     registry: ghcr.io
     repository: openhands/third-party-images/keycloak
-    tag: 26.8.0-debian-12-oh3
+    tag: 26.8.2-debian-12-oh2
   # Parent-chart pre-upgrade hook (not consumed by the Keycloak subchart): when
   # the upgrade changes the Keycloak version, copy the database to
   # <database>_backup_<old version> on the same server before Keycloak migrates
@@ -520,6 +535,13 @@ keycloak:
       limits:
         memory: "512Mi"
         cpu: "500m"
+  # Parent-chart pre-upgrade hook (not consumed by the Keycloak subchart): before an upgrade to
+  # Keycloak 26.8.2 or later, check the Keycloak admin login that adding the kc-admin-api scope
+  # needs, and stop the upgrade before the one-way migration if it fails. Disable only to deploy a
+  # fix while Keycloak cannot answer.
+  # README, "Keycloak 26.3 to 26.8".
+  preUpgradeAdminCheck:
+    enabled: true
   # Parent-chart flag (not consumed by the Keycloak subchart): run the
   # realm-config init container that creates the OpenHands realm, its OIDC
   # client, and identity providers if missing, and updates them otherwise.
@@ -588,7 +610,7 @@ keycloak:
     - name: KC_DB_URL_PROPERTIES
       value: 'sslmode={{ .Values.externalDatabase.sslMode | default "prefer" }}'
   waitForDb:
-    image: "ghcr.io/cloudnative-pg/postgresql:17.11-202610050823-minimal-trixie"
+    image: "ghcr.io/cloudnative-pg/postgresql:17.12-202611230809-minimal-trixie"
   initContainers:
     - name: wait-for-db
       # The Bitnami Keycloak subchart renders initContainers through common.tplvalues.render,
@@ -668,6 +690,8 @@ laminar:
       tag: "9.1.2-alpine"
     clickhouse:
       tag: "26.3-alpine"
+    curl:
+      tag: "8.23.0"
 
   clickhouse:
     diagnostics:
@@ -762,8 +786,10 @@ litellm-helm:
   # fixes (PyJWT, anyio, pypdf, urllib3, Python); same Prisma schema as 1.100.1.
   #
   # 1.103.6 includes the zero-cost model budget fix and startup model-catalog retries.
+  #
+  # 1.103.11 is the 1.103.x patch release with dependency security fixes.
   image:
-    tag: "1.103.6@sha256:76ad306ce3927ce5224f6fac0139e08badbfa2b32a178032296c1e867abd4cbe"
+    tag: "1.103.11@sha256:d470275121298ea33749ba09b3d83666edbbd1c582e348d5bb5314734070aab0"
   masterkeySecretName: lite-llm-api-key
   masterkeySecretKey: lite-llm-api-key
   environmentSecrets: [litellm-env-secrets]
@@ -887,6 +913,25 @@ minio:
     limits:
       memory: 512Mi
       cpu: 100m
+  # Go sizes GOMAXPROCS from the host's cores, not the CPU limit. Above ~200
+  # cores MinIO's own config check fails and root access stays off.
+  # The first upgrade with this default replaces the MinIO pod. Kubernetes
+  # deletes its stored objects when persistence.enabled is false.
+  # The minio subchart renders this value, so .Values here is minio's own.
+  environment:
+    GOMAXPROCS: >-
+      {{- $limits := (.Values.resources | default dict).limits -}}
+      {{- $cpu := $limits.cpu | default "" | toString -}}
+      {{- if not $cpu -}}
+      {{- else if hasSuffix "m" $cpu -}}{{ ceil (divf (trimSuffix "m" $cpu) 1000) }}
+      {{- else -}}{{ ceil (float64 $cpu) }}
+      {{- end -}}
+    # MinIO requires at least GOMAXPROCS / 2 transition workers. An empty
+    # value lets MinIO use its own configuration when 100 workers suffice.
+    MINIO_API_TRANSITION_WORKERS: >-
+      {{- $procs := tpl (.Values.environment.GOMAXPROCS | default "") $ | atoi -}}
+      {{- $minimum := div $procs 2 -}}
+      {{- if gt $minimum 100 -}}{{ $minimum }}{{- end -}}
 
 # Opt-in alternative to the bundled MinIO. RustFS speaks S3, so point the app at
 # it with the ordinary filestore values — no separate wiring:
@@ -900,6 +945,9 @@ rustfs:
     rustfs:
       access_key: "default"
       secret_key: "notasecret"
+  image:
+    rustfs:
+      tag: "1.0.6"
   replicaCount: 1
   # The subchart defaults this on, publishing its console at a placeholder host.
   # The store is only ever reached in-cluster.
@@ -924,8 +972,12 @@ rustfs:
 
 postgresql:
   enabled: true
+  # Rebuild from github.com/OpenHands/third-party-images: PostgreSQL 16.15 in the layout of chart
+  # 15.5.38's default image (16.4.0), with Debian updates. Minor upgrade, same data format.
   image:
-    repository: bitnamilegacy/postgresql
+    registry: ghcr.io
+    repository: openhands/third-party-images/postgresql
+    tag: 16.15.0-debian-12-oh2
   auth:
     username: postgres
     existingSecret: postgres-password
@@ -961,8 +1013,12 @@ externalDatabase:
 
 redis:
   enabled: true
+  # Rebuild from github.com/OpenHands/third-party-images: Redis 7.4.12 in the layout of chart
+  # 20.3.0's default image (7.4.1), with Debian updates. Patch upgrade.
   image:
-    repository: bitnamilegacy/redis
+    registry: ghcr.io
+    repository: openhands/third-party-images/redis
+    tag: 7.4.12-debian-12-oh1
   architecture: standalone
   auth:
     enabled: true
@@ -1019,6 +1075,10 @@ valkey:
       cpu: 150m
       memory: 192Mi
       ephemeral-storage: 2Gi
+  metrics:
+    exporter:
+      image:
+        tag: "v1.97.0"
 
 maintenanceTasks:
   enabled: true
@@ -1290,6 +1350,12 @@ runtime-api:
     # Replicated installer turns it on in replicated/openhands.yaml, since OHE
     # clusters are fixed-size.
     RUNTIME_PENDING_REAP_ENABLED: "false"
+    # Sandbox eviction during node drains can interrupt running work.
+    # RUNTIME_PDB_MAX_UNAVAILABLE: "1"
+    # Image that prepares each sandbox's workspace volume; defaults to busybox:1.36.
+    # Takes a tag or @sha256: digest, pulled with RUNTIME_IMAGE_PULL_SECRETS. Older
+    # runtime-api images ignore it.
+    # RUNTIME_INIT_IMAGE: "registry.example.com/mirror/busybox:1.36"
 
 # squat/generic-device-plugin DaemonSet that advertises host device nodes
 # (/dev/fuse, /dev/kvm) as extended resources, so sandbox pods can request
@@ -1600,6 +1666,7 @@ automation:
 
   # Datadog configuration
   datadog:
+    enabled: false
     env: "dev"
   
   # Env vars passed directly to the container (overrides defaults)
@@ -1646,7 +1713,7 @@ global:
   # either of those for per-use exceptions; set it here to move them together.
   agentServerImage:
     repository: ghcr.io/openhands/agent-server
-    tag: 1.62.0-python
+    tag: 1.65.0-python
   # Fusey-enabled variant of the agent-server image, used by the derived fuse
   # warm pool (runtime-api warmRuntimes.fuse). Its tag is not pinned separately:
   # it is <agentServerImage.tag>-fusey<version>, so it cannot drift from the
@@ -1656,7 +1723,7 @@ global:
   # release this chart pins.
   fuseyImage:
     repository: ghcr.io/openhands/agent-server-fusey
-    version: 0.0.14
+    version: 0.0.16
   security:
     # This allows using the bitnamilegacy image repo.
     # See: https://github.com/bitnami/containers/issues/83267
@@ -1721,7 +1788,7 @@ crdCheck:
   enabled: false
   image:
     repository: docker.io/rancher/kubectl
-    tag: v1.33.0
+    tag: v1.33.13
     pullPolicy: IfNotPresent
   timeout: 120s
   backoffLimit: 6

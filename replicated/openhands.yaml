@@ -59,6 +59,7 @@ spec:
       ENABLE_AUTOMATIONS: 'repl{{ ConfigOptionEquals "automations_enabled" "1" }}'
       OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_AUTOMATIONS: 'repl{{ ConfigOptionEquals "automations_enabled" "1" }}'
       KEYCLOAK_ADMIN_CLIENT_ID: openhands-provisioner
+      RATE_LIMIT_APP_SERVER_PER_IP_REQUESTS_PER_SECOND: 'repl{{ ConfigOption "request_rate_limit_per_second" }}'
       # Default model for new users/orgs: the first non-empty line of the
       # "Anthropic Models" KOTS textarea (anthropic is the base provider; the
       # other providers' optionalValues blocks below override this env var).
@@ -229,13 +230,15 @@ spec:
         existingSecretPasswordKey: password
       preUpgradeBackup:
         enabled: repl{{ ConfigOptionEquals "keycloak_pre_upgrade_backup" "1" }}
+      preUpgradeAdminCheck:
+        enabled: repl{{ ConfigOptionEquals "keycloak_pre_upgrade_admin_check" "1" }}
       image:
         repository: 'proxy/{{repl LicenseFieldValue "appSlug"}}/ghcr.io/openhands/third-party-images/keycloak'
       keycloakConfigCli:
         image:
           repository: 'proxy/{{repl LicenseFieldValue "appSlug"}}/docker.io/bitnamilegacy/keycloak-config-cli'
       waitForDb:
-        image: 'images.r9.all-hands.dev/proxy/{{repl LicenseFieldValue "appSlug"}}/ghcr.io/cloudnative-pg/postgresql:17.11-202610050823-minimal-trixie'
+        image: 'images.r9.all-hands.dev/proxy/{{repl LicenseFieldValue "appSlug"}}/ghcr.io/cloudnative-pg/postgresql:17.12-202611230809-minimal-trixie'
       # caBundle wiring: mount the trust-manager Bundle ConfigMap and point
       # Keycloak's truststore at the merged PEM. Repeats the chart's default
       # KC_* env vars because helm value merging replaces arrays — adding
@@ -583,7 +586,7 @@ spec:
     redis:
       enabled: true
       image:
-        repository: 'proxy/{{repl LicenseFieldValue "appSlug"}}/docker.io/bitnamilegacy/redis'
+        repository: 'proxy/{{repl LicenseFieldValue "appSlug"}}/ghcr.io/openhands/third-party-images/redis'
       auth:
         password: '{{repl ConfigOption "redis_password" | Base64Encode }}'
     # Conversation/session files live on the bundled MinIO, which is durable
@@ -887,7 +890,7 @@ spec:
       values:
         postgresql:
           image:
-            repository: 'proxy/{{repl LicenseFieldValue "appSlug"}}/docker.io/bitnamilegacy/postgresql'
+            repository: 'proxy/{{repl LicenseFieldValue "appSlug"}}/ghcr.io/openhands/third-party-images/postgresql'
         keycloak:
           postgresql:
             image:
@@ -899,6 +902,13 @@ spec:
           agentServerImage:
             repository: 'repl{{ ConfigOption "custom_sandbox_image_repository" }}'
             tag: 'repl{{ ConfigOption "custom_sandbox_image_tag" }}'
+    # Skipped when blank: the runtime-api rejects an empty RUNTIME_INIT_IMAGE.
+    - when: '{{repl ne (ConfigOption "sandbox_init_image") "" }}'
+      recursiveMerge: true
+      values:
+        runtime-api:
+          env:
+            RUNTIME_INIT_IMAGE: 'repl{{ ConfigOption "sandbox_init_image" }}'
     - when: '{{repl HasLocalRegistry }}'
       recursiveMerge: true
       values:
@@ -919,7 +929,7 @@ spec:
             image:
               repository: '{{repl LocalRegistryNamespace }}/keycloak-config-cli'
           waitForDb:
-            image: '{{repl LocalRegistryHost }}/{{repl LocalRegistryNamespace }}/postgresql:17.11-202610050823-minimal-trixie'
+            image: '{{repl LocalRegistryHost }}/{{repl LocalRegistryNamespace }}/postgresql:17.12-202611230809-minimal-trixie'
         postgresql:
           image:
             repository: '{{repl LocalRegistryNamespace }}/postgresql'

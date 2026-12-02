@@ -28,6 +28,47 @@ render. See [Automations chart configuration](#automations-chart-configuration).
 See the [values.yaml](values.yaml) file for the full list of configurable parameters.
 Make sure to update all values marked with "REQUIRED" comments.
 
+### Sandbox disruption budgets
+
+Set `runtime-api.env.RUNTIME_PDB_MAX_UNAVAILABLE` to a nonnegative integer to
+control each sandbox's PodDisruptionBudget, including warm sandboxes.
+The default is `0`, which blocks voluntary eviction of single-replica sandboxes.
+
+```yaml
+runtime-api:
+  env:
+    RUNTIME_PDB_MAX_UNAVAILABLE: "1"
+```
+
+With `1`, node drains can evict a sandbox, interrupting running processes and
+connections. A replacement pod can start when storage and scheduling constraints
+permit. In-memory state does not survive eviction; local volumes can prevent
+rescheduling onto another node.
+
+It applies only to newly created budgets.
+
+### Workspace init image
+
+Set `runtime-api.env.RUNTIME_INIT_IMAGE` to use a mirrored BusyBox image for
+PVC-backed sandbox initialization. The default is `busybox:1.36`. A full image
+reference can include a tag, registry port, or `@sha256:` digest.
+
+```yaml
+runtime-api:
+  env:
+    RUNTIME_INIT_IMAGE: registry.example.com/mirror/busybox:1.36
+    RUNTIME_IMAGE_PULL_SECRETS: sandbox-registry-secret
+```
+
+Use a BusyBox-compatible image; the init container needs its shell and filesystem
+utilities. Create pull secrets in the sandbox namespace. The setting applies to
+new pod templates, including warm pods and templates rebuilt on resume. Existing
+pods keep their image. FUSE-backed sandboxes do not use this init container.
+
+The runtime-api image must support `RUNTIME_INIT_IMAGE`; older images ignore the
+setting. If initialization fails after an override, restore a reachable,
+compatible image and recreate the affected sandbox pod.
+
 ### License
 
 An upcoming release will enforce the OpenHands Enterprise license through
@@ -578,6 +619,18 @@ To use an external PostgreSQL database instead of deploying one with the chart:
        DB_NAME: runtime_api_db
    ```
 
+### Upgrading Bundled MinIO
+
+The first upgrade that sets `GOMAXPROCS` replaces the bundled MinIO pod.
+If `minio.persistence.enabled` is `false`, Kubernetes deletes the stored objects
+with the old pod. Back up any objects you need to keep before upgrading.
+Replicated installs use a persistent volume claim for MinIO.
+
+If the effective `GOMAXPROCS` is 202 or higher, the chart sets
+`MINIO_API_TRANSITION_WORKERS` to the minimum that MinIO accepts.
+To keep a higher worker count, set `minio.environment.MINIO_API_TRANSITION_WORKERS`
+in your values.
+
 ### Bring Your Own S3-Compatible Storage
 
 To use an external S3 (or S3-compatible) store instead of the bundled MinIO,
@@ -928,7 +981,7 @@ helm upgrade openhands -n openhands . -f my-values.yaml -n openhands
 
 ### Keycloak 26.3 to 26.8
 
-The bundled Keycloak moves from `bitnamilegacy/keycloak:26.3.0` to Keycloak 26.8.0. On first start, Keycloak migrates its database to the 26.8 schema, and Keycloak 26.3 cannot run against it afterwards.
+The bundled Keycloak moves from `bitnamilegacy/keycloak:26.3.0` to Keycloak 26.8.2. On first start, Keycloak migrates its database to the 26.8 schema, and Keycloak 26.3 cannot run against it afterwards.
 
 `helm upgrade` backs the database up first. A pre-upgrade hook (`keycloak.preUpgradeBackup`) reads the schema version from Keycloak's `migration_model` table and, when it differs from the version in `keycloak.image.tag`, copies `bitnami_keycloak` to `bitnami_keycloak_backup_26_3_0` on the same server while Keycloak 26.3 is still running. It runs after the other pre-upgrade hooks, so a failed check such as a Strict budget preflight stops the upgrade before the copy. If the copy fails, the upgrade stops before anything changes; the reason is in the log of the `<release>-keycloak-backup` Job. That includes a copy still running after `keycloak.preUpgradeBackup.activeDeadlineSeconds` minus 60 seconds (240 by default), for example one blocked by a lock on a Keycloak table; raise it for a large database. If the backup database already exists, the hook keeps it rather than copying again. So if an earlier attempt stopped after the backup but before Keycloak 26.8 started (for example, a manifest failed to apply or the 26.8 image could not be pulled), drop `bitnami_keycloak_backup_26_3_0` before retrying, or the backup will miss changes made since that attempt. The hook needs a database user that can `CREATE DATABASE` (the bundled `postgres` user can) and PostgreSQL 17 or older, since it runs `pg_dump` 17. If yours does not, back up the database yourself and upgrade with `keycloak.preUpgradeBackup.enabled=false` (on Replicated, untick **Back Up Keycloak Database Before Upgrade** under **Upgrade Checks**). The hook does not run under `helm template`, so ArgoCD and similar tools must back up by hand:
 
@@ -940,19 +993,29 @@ kubectl exec -n openhands <release>-postgresql-0 -- \
 To roll back, scale the `keycloak` StatefulSet to 0, swap the databases, and upgrade with `keycloak.image` set back to `docker.io/bitnamilegacy/keycloak:26.3.0-debian-12-r0`:
 
 ```sql
-ALTER DATABASE bitnami_keycloak RENAME TO bitnami_keycloak_26_8_0;
+ALTER DATABASE bitnami_keycloak RENAME TO bitnami_keycloak_26_8_2;
 ALTER DATABASE bitnami_keycloak_backup_26_3_0 RENAME TO bitnami_keycloak;
 ```
 
 If you skip the swap, the hook stops the upgrade with a message, because Keycloak 26.3 cannot start on the 26.8 schema.
 
-The rollback does not keep changes made on 26.8, such as new Keycloak users. They stay in `bitnami_keycloak_26_8_0`.
+The rollback does not keep changes made on 26.8, such as new Keycloak users. They stay in `bitnami_keycloak_26_8_2`.
 
 On Replicated, the admin console has no rollback button, so run these steps on the cluster. For an online install, keep the image proxy path: run `helm upgrade` with `--reuse-values`, `keycloak.image.repository=proxy/openhands/docker.io/bitnamilegacy/keycloak`, and `keycloak.image.tag=26.3.0-debian-12-r0`. The admin console does not know about this `helm upgrade` and continues to show the new release. The next deploy from the admin console applies Keycloak 26.8 again. This includes a **Redeploy**, a config change, and an update. The hook backs up the restored 26.3 database again before Keycloak migrates it.
 
 To go forward to 26.8 again, find the cause in the `keycloak-0` log of the failed 26.8 start. If the cause is in your setup, fix it, and then upgrade without the 26.3 image setting. On Replicated, deploy from the admin console. If the cause is in Keycloak 26.8 or in this chart, contact OpenHands support. Do not deploy until a release with a fix is available. If automatic deployments are on, turn them off until then.
 
 With a manual dump, restore it into an empty `bitnami_keycloak` with `pg_restore` instead. Once 26.8 has run long enough that you will not roll back, drop `bitnami_keycloak_backup_26_3_0`. The hook never drops backups, and every later upgrade that changes the Keycloak version, patch releases included, adds another full copy of the database, so drop old `bitnami_keycloak_backup_*` databases before they fill the PostgreSQL volume.
+
+Patch upgrades can migrate one way too. Keycloak 26.8.2 runs a data migration on first start, so an upgrade from 26.8.0 backs up to `bitnami_keycloak_backup_26_8_0`. To roll back to 26.8.0, follow the steps above with that backup database, and upgrade with `keycloak.image.tag=26.8.0-debian-12-oh3`. Keep `keycloak.image.repository` as it is. The `helm upgrade` notes warn only about an upgrade from 26.3, not about a patch upgrade.
+
+Keycloak 26.8.2 also rejects Admin REST API tokens that lack the `kc-admin-api` client scope, and its migration adds that scope only to the built-in clients. The chart adds it to the app's admin client (`KEYCLOAK_ADMIN_CLIENT_ID`, `openhands-provisioner` on Replicated). That needs a login as the Keycloak `admin` user, with the console password (`keycloak-admin` secret, key `admin-ui-password`) or the bootstrap admin password.
+
+- When the running Keycloak is older than 26.8.2, a pre-upgrade hook checks that login while the old Keycloak still runs. If neither password works, or Keycloak does not answer for 4 minutes, it stops the upgrade before the backup and the migration. The reason is in the log of the `<release>-keycloak-admin-api-check` Job. The Job log says which password to set (on Replicated, **Keycloak Admin Password**). While the app's admin client still works on the old Keycloak, any new console password works, because the check applies it to the `admin` user before Keycloak migrates. Otherwise, set the current password of the `admin` user. To deploy a fix while Keycloak cannot answer, turn the check off with `keycloak.preUpgradeAdminCheck.enabled=false` (on Replicated, **Check Keycloak Admin Login Before Upgrade** under **Upgrade Checks**), and if the admin login then fails after the migration, add the scope to the admin client yourself.
+- An `admin` user with a one-time password or a required action cannot sign in with a password, so the check stops the upgrade. Remove them from the `admin` user in the `master` realm first.
+- A post-upgrade hook (`<release>-keycloak-admin-api-fix`) adds the scope. It waits for Keycloak 26.8.2 to start, so run `helm upgrade` with `--timeout 10m` or longer.
+- `helm template` (ArgoCD) runs neither hook, so nothing checks the admin login before the migration. The `keycloak-config` init container of the `openhands` pod waits for Keycloak 26.8.2 and adds the scope. The move to 26.8.2 restarts that pod.
+- The hook and the init container wait up to 9 minutes. If Keycloak is still older than 26.8.2 after that, they fail and the log says why. One cause is a `keycloak.image.digest` that pins an older image than `keycloak.image.tag`. The init container then restarts and waits again.
 
 ## Uninstallation
 
@@ -966,7 +1029,7 @@ Note: This will not delete any PVCs or secrets created. You'll need to delete th
 
 ### Budget policy changes
 
-The bundled LiteLLM proxy uses unmodified 1.103.6 pinned by digest and
+The bundled LiteLLM proxy uses unmodified 1.103.11 pinned by digest and
 `litellm-helm.proxy_config.general_settings.user_api_key_cache_ttl: 0`.
 Both are required for a budget change (including disabling a user's limit)
 to affect the next request using an existing key. Older proxies can keep enforcing
