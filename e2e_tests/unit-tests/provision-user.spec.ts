@@ -57,6 +57,15 @@ test.describe("provisionUser against a stand-in provision endpoint", () => {
     expect(requests[0].body).toMatchObject({ email: "a@e2e", role: "owner" });
   });
 
+  test("a key name left undefined gets the org's name", async () => {
+    await provisionUser(baseUrl, "admin", "org-a", {
+      email: "a@e2e",
+      api_key_name: undefined,
+    });
+
+    expect(requests[0].body.api_key_name).toBe(orgApiKeyName("org-a"));
+  });
+
   test("a key name the caller sets is kept", async () => {
     await provisionUser(baseUrl, "admin", "org-a", {
       email: "a@e2e",
