@@ -12,7 +12,7 @@ tests:
     set:
       enabled: true
       global.agentServerImage.tag: 1.70.0-python
-      global.fuseyImage.version: 0.0.15
+      global.fuseyImage.version: 0.0.16
       runtime-api.fuseMount.enabled: true
       runtime-api.fuseMount.bucket: workspaces
       runtime-api.fuseMount.runtimeApiBaseUrl: https://runtime-api.example.com
@@ -21,7 +21,7 @@ tests:
       - template: charts/runtime-api/templates/warm-runtimes-configmap.yaml
         matchRegex:
           path: data["warm-runtimes.json"]
-          pattern: '"image": "ghcr.io/openhands/agent-server-fusey:1.70.0-python-fusey0.0.15"'
+          pattern: '"image": "ghcr.io/openhands/agent-server-fusey:1.70.0-python-fusey0.0.16"'
       - template: charts/runtime-api/templates/warm-runtimes-configmap.yaml
         matchRegex:
           path: data["warm-runtimes.json"]
