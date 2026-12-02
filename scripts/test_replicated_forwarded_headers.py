@@ -1,11 +1,3 @@
-"""The Replicated app trusts Traefik's forwarded headers from private networks only.
-
-Traefik ends TLS and forwards to the app over http. Without trust, the app sees
-scheme ``http`` and the proxy's address, so the invite link redirects to an
-``http://`` page and the per-IP rate limit shares one bucket. The setting is
-checked through uvicorn's own proxy-header handling.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -26,7 +18,6 @@ def forwarded_allow_ips() -> str:
 
 
 def seen_by_app(client_ip: str, forwarded_for: str) -> tuple[str, str]:
-    """The scheme and client address the app sees for a request behind a proxy."""
     seen: dict[str, tuple[str, str]] = {}
 
     async def app(scope, receive, send):
@@ -48,11 +39,35 @@ def seen_by_app(client_ip: str, forwarded_for: str) -> tuple[str, str]:
 
 @pytest.mark.parametrize(
     "proxy_ip",
-    ["10.244.13.140", "172.20.0.5", "192.168.1.9"],
+    [
+        "10.0.0.1",
+        "10.244.13.140",
+        "10.255.255.254",
+        "172.16.0.1",
+        "172.20.0.5",
+        "172.31.255.254",
+        "192.168.0.1",
+        "192.168.1.9",
+        "192.168.255.254",
+    ],
 )
 def test_request_from_a_private_proxy_keeps_https_and_the_client_address(proxy_ip):
     assert seen_by_app(proxy_ip, "203.0.113.7") == ("https", "203.0.113.7")
 
 
-def test_request_from_a_public_address_is_not_trusted():
-    assert seen_by_app("198.51.100.9", "1.2.3.4") == ("http", "198.51.100.9")
+@pytest.mark.parametrize(
+    "peer_ip",
+    [
+        "9.255.255.254",
+        "11.0.0.1",
+        "172.15.255.254",
+        "172.32.0.1",
+        "192.167.255.254",
+        "192.169.0.1",
+        "198.51.100.9",
+    ],
+)
+def test_request_from_outside_private_ranges_keeps_the_peer_address_and_scheme(
+    peer_ip,
+):
+    assert seen_by_app(peer_ip, "203.0.113.7") == ("http", peer_ip)

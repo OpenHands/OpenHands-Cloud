@@ -60,6 +60,7 @@ spec:
       OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_AUTOMATIONS: 'repl{{ ConfigOptionEquals "automations_enabled" "1" }}'
       KEYCLOAK_ADMIN_CLIENT_ID: openhands-provisioner
       RATE_LIMIT_APP_SERVER_PER_IP_REQUESTS_PER_SECOND: 'repl{{ ConfigOption "request_rate_limit_per_second" }}'
+      # Traefik ends TLS, so HTTPS redirects and per-client rate limits rely on its headers.
       FORWARDED_ALLOW_IPS: '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'
       # Default model for new users/orgs: the first non-empty line of the
       # "Anthropic Models" KOTS textarea (anthropic is the base provider; the
