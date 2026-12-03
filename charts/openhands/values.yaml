@@ -511,7 +511,7 @@ keycloak:
   image:
     registry: ghcr.io
     repository: openhands/third-party-images/keycloak
-    tag: 26.8.2-debian-12-oh2
+    tag: 26.8.2-debian-12-oh3
   # Parent-chart pre-upgrade hook (not consumed by the Keycloak subchart): when
   # the upgrade changes the Keycloak version, copy the database to
   # <database>_backup_<old version> on the same server before Keycloak migrates
@@ -678,17 +678,20 @@ laminar:
 
   # Upstream laminar runs its Redis cache on valkey/valkey:latest (Debian), which
   # moves on every pull and carries OS findings with fixes available. Pin the
-  # same Valkey release on the Alpine base. The cache has no persistent volume.
+  # same Valkey release on the Alpine base, rebuilt in OpenHands/third-party-images
+  # with Alpine security updates. The cache has no persistent volume.
   #
   # Upstream laminar defaults ClickHouse to 25.10, which is out of support and
   # no longer rebuilt with OS security fixes. 26.3 is the oldest supported LTS.
   images:
     redis:
-      tag: "9.1.2-alpine"
+      repository: "ghcr.io/openhands/third-party-images/valkey"
+      tag: "9.1.2-alpine-oh2"
     clickhouse:
       tag: "26.3-alpine"
     curl:
-      tag: "8.23.0"
+      repository: "ghcr.io/openhands/third-party-images/curl"
+      tag: "8.23.0-oh2"
 
   clickhouse:
     diagnostics:
@@ -974,7 +977,7 @@ postgresql:
   image:
     registry: ghcr.io
     repository: openhands/third-party-images/postgresql
-    tag: 16.15.0-debian-12-oh2
+    tag: 16.15.0-debian-12-oh3
   auth:
     username: postgres
     existingSecret: postgres-password
@@ -1015,7 +1018,7 @@ redis:
   image:
     registry: ghcr.io
     repository: openhands/third-party-images/redis
-    tag: 7.4.12-debian-12-oh1
+    tag: 7.4.12-debian-12-oh2
   architecture: standalone
   auth:
     enabled: true
