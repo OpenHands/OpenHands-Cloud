@@ -88,7 +88,15 @@
     "deployment": {
       "type": "object",
       "properties": {
-        "replicas": { "type": "integer", "minimum": 0 }
+        "replicas": { "type": "integer", "minimum": 0 },
+        "livenessProbe": {
+          "type": "object",
+          "properties": { "timeoutSeconds": { "type": "integer", "minimum": 1 } }
+        },
+        "readinessProbe": {
+          "type": "object",
+          "properties": { "timeoutSeconds": { "type": "integer", "minimum": 1 } }
+        }
       }
     },
     "securityContext": {
