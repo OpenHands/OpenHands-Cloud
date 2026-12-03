@@ -19,6 +19,14 @@
 - name: K8S_NAMESPACE
   value: {{ .Values.sandbox_namespace | default .Release.Namespace | quote }}
 {{- end }}
+{{- range $name, $extra := dict "RUNTIME_POD_LABELS" .Values.sandboxPodLabels "RUNTIME_POD_ANNOTATIONS" .Values.sandboxPodAnnotations }}
+{{- if and $extra (not (hasKey $.Values.env $name)) }}
+{{- $strings := dict }}
+{{- range $k, $v := $extra }}{{- $_ := set $strings $k (toString $v) }}{{- end }}
+- name: {{ $name }}
+  value: {{ $strings | toJson | quote }}
+{{- end }}
+{{- end }}
 - name: RUNTIME_IDLE_SECONDS
   value: {{ .Values.cleanup.idle_seconds | default 1200 | quote }}
 - name: RUNTIME_DEAD_SECONDS
