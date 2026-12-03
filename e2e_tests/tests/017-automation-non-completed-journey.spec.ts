@@ -88,9 +88,13 @@ test.describe("automation journey: non-COMPLETED outcomes", () => {
     cleanup.defer(`delete org ${org.id}`, () =>
       deleteOrg(base, adminKey, org.id),
     );
+    // A unique key name: the server returns the user's existing key of the
+    // same name whatever org it is bound to, so the automation could land
+    // in another org.
     const actor = await provisionUser(base, adminKey, org.id, {
       email: newUserEmail(),
       role: "owner",
+      api_key_name: `e2e automation non-completed ${suffix}`,
     });
     actorKey = actor.api_key;
   });
