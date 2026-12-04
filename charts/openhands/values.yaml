@@ -125,6 +125,10 @@ securityContext:
   runAsNonRoot: true
 
 env:
+  # Optional organization Model Router (off by default).
+  # The plain flag keeps the chart's existing web client settings.
+  # Adding an OH_WEB_CLIENT_FEATURE_FLAGS_* variable switches the web client to structured flags.
+  # ENABLE_MODEL_ROUTER: "true"
   # Optional organization-wide Canvas sandbox selector (off by default).
   # Requires the matching Enterprise API and Agent Canvas frontend versions.
   # Define named Sandbox Specs in runtime-api.warmRuntimes.configsByName first.
