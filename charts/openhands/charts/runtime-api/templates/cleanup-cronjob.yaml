@@ -12,6 +12,7 @@ metadata:
     {{- include "runtime-api.labels" $ | nindent 4 }}
 spec:
   schedule: {{ $cfg.schedule | quote }}
+  suspend: false
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: {{ $.Values.jobSettings.successfulJobsHistoryLimit }}
   failedJobsHistoryLimit: {{ $.Values.jobSettings.failedJobsHistoryLimit }}
