@@ -33,6 +33,21 @@
 #              the receipt it read, so a receipt renewed in between is kept.
 #              A pass counts as healthy only if every stale gate it found was
 #              removed or is confirmed valid or gone on a fresh read.
+#   bootstrap  (opt-in, bootstrap-capacity.yaml; never on an eval node) seed
+#              an EMPTY eval pool. The readiness label is dynamic, so the
+#              cluster autoscaler cannot scale a zero-node pool for a pod that
+#              requires it (observed: a real sandbox pending > 4 min, 0 nodes).
+#              It CAN scale for a plain runc pod that selects the pool's
+#              durable labels and tolerates its taint (observed 0->1). So, while
+#              a sysbox-runc pod in SANDBOX_NAMESPACE is Unschedulable AND the
+#              installer DaemonSet schedules on no node (desiredNumberScheduled
+#              0: no eval node exists at all, verified or not), it keeps ONE
+#              such pause pod, with a fixed name, in CAPACITY_NAMESPACE. It
+#              deletes it once a node is verified (DaemonSet numberReady >= 1),
+#              when demand is gone, or after BOOTSTRAP_TTL_SECONDS. It never
+#              touches nodes, labels or sandbox pods; once seeded, the
+#              autoscaler scales out as before. All state is in the API, so a
+#              restart or a second replica converges on the same single pod.
 set -euo pipefail
 HANDLER=sysbox-runc
 READY_VALUE=verified
@@ -292,10 +307,185 @@ expire_pass() {
   if expire_once; then date +%s > "$READY"; fi
 }
 
-case "${1:-}" in preflight|gate|expire) write_kubeconfig ;; esac
+# --- bootstrap --------------------------------------------------------------
+RESERVATION_NAME=sysbox-capacity-bootstrap
+RESERVATION_LABEL=openhands.dev/sysbox-capacity-reservation
+
+# Sandbox pods that want Sysbox and that the scheduler has given up on for
+# now. Read-only; the pods are never modified.
+demand_count() {
+  jq '[.items[] | select(.spec.runtimeClassName == "sysbox-runc")
+       | select((.spec.nodeName // "") == "" and .metadata.deletionTimestamp == null)
+       | select(any(.status.conditions[]?; .type == "PodScheduled" and .status == "False"
+                    and .reason == "Unschedulable"))] | length' <<<"$1"
+}
+
+reservation_json() {
+  jq -cn --arg name "$RESERVATION_NAME" --arg ns "$CAPACITY_NAMESPACE" --arg lbl "$RESERVATION_LABEL" \
+    --arg pool "$EXPECTED_POOL" --arg image "$BOOTSTRAP_IMAGE" --arg taint "$DEDICATED_TAINT_KEY" '{
+    apiVersion: "v1", kind: "Pod",
+    metadata: {name: $name, namespace: $ns,
+               labels: {($lbl): "true", "app.kubernetes.io/name": "sysbox-capacity-reservation"},
+               annotations: {"cluster-autoscaler.kubernetes.io/safe-to-evict": "true"}},
+    spec: {
+      automountServiceAccountToken: false, enableServiceLinks: false, terminationGracePeriodSeconds: 0,
+      nodeSelector: {($taint): "true", "kubernetes.azure.com/agentpool": $pool},
+      tolerations: [{key: $taint, operator: "Equal", value: "true", effect: "NoSchedule"}],
+      securityContext: {runAsNonRoot: true, runAsUser: 65535, runAsGroup: 65535,
+                        seccompProfile: {type: "RuntimeDefault"}},
+      containers: [{name: "pause", image: $image,
+                    resources: {requests: {cpu: "10m", memory: "16Mi"}, limits: {cpu: "10m", memory: "16Mi"}},
+                    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                                      capabilities: {drop: ["ALL"]}}}]}}'
+}
+
+# The pod named RESERVATION_NAME in CAPACITY_NAMESPACE, or empty if there is
+# none. Read with list (the only read verb this identity has there).
+named_reservation() {
+  local out
+  out="$(k -n "$CAPACITY_NAMESPACE" get pods --field-selector "metadata.name=$RESERVATION_NAME" -o json)" || return 1
+  jq -ce --arg n "$RESERVATION_NAME" '[.items[] | select(.metadata.name == $n)] | if length == 0 then {} else .[0] end' \
+    <<<"$out" || return 1
+}
+# True only for a pod with the managed label and exactly the managed shape:
+# selector, the dedicated toleration (plus those Kubernetes adds itself, as
+# the reservation policy allows), the pinned image as its only container, and
+# no runtime class. Anything else
+# under the fixed name is foreign or from another configuration.
+is_managed() {
+  local want="$1" have="$2"
+  jq -e --argjson w "$want" --arg lbl "$RESERVATION_LABEL" '
+    (.metadata.labels[$lbl] // "") == "true"
+    and (.spec.nodeSelector // {}) == $w.spec.nodeSelector
+    and ((.spec.runtimeClassName // "") == "")
+    and ((.spec.containers // []) | length == 1 and .[0].image == $w.spec.containers[0].image)
+    and ((.spec.initContainers // []) | length == 0)
+    and any(.spec.tolerations[]?; . == $w.spec.tolerations[0])
+    and all(.spec.tolerations[]?; . == $w.spec.tolerations[0]
+        or (((.key // "") | IN("node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable"))
+            and .effect == "NoExecute")
+        or (.key == "node.kubernetes.io/memory-pressure" and .operator == "Exists"
+            and .effect == "NoSchedule" and (.value // "") == ""))
+  ' <<<"$have" >/dev/null
+}
+
+# Start-up. With no reservation, check the exact pod, as this identity,
+# through every admission stage (policies, Pod Security, quota, webhooks) in
+# a server dry run that stores nothing; a rejection is printed in full and
+# stops the bootstrap. A reservation that already exists (a restart while it
+# was live) was admitted when it was created: if it is exactly the managed
+# one, carry on and let the loop keep or clean it up. A pod with that name in
+# any other shape is never adopted or deleted; refuse.
+admission_check() {
+  local out want existing
+  want="$(reservation_json)"
+  existing="$(named_reservation)" || { echo "REFUSED: cannot read $CAPACITY_NAMESPACE/$RESERVATION_NAME" >&2; exit 1; }
+  if [ "$existing" != "{}" ]; then
+    if is_managed "$want" "$existing"; then
+      echo "existing managed reservation $CAPACITY_NAMESPACE/$RESERVATION_NAME found at start; resuming reconciliation"
+      return 0
+    fi
+    echo "REFUSED: $CAPACITY_NAMESPACE/$RESERVATION_NAME exists but is not this bootstrap's managed reservation" \
+      "(foreign, or created with another pool, image or shape); it was not changed. Inspect and delete it by hand." >&2
+    exit 1
+  fi
+  if out="$(k create --dry-run=server -o name -f - <<<"$want" 2>&1)"; then
+    echo "reservation admission ok (server dry run): $out"
+  else
+    echo "REFUSED: the API server rejected the reservation in a server dry run; nothing was created:" >&2
+    echo "$out" >&2
+    exit 1
+  fi
+}
+
+create_reservation() {
+  local out want existing
+  want="$(reservation_json)"
+  if out="$(k create -o name -f - <<<"$want" 2>&1)"; then
+    echo "created reservation $CAPACITY_NAMESPACE/$RESERVATION_NAME (zero eval nodes, pending Sysbox demand)"
+  elif grep -q AlreadyExists <<<"$out"; then
+    # Someone created it between our list and our create. Healthy only if it
+    # is our managed reservation (a concurrent replica); never adopt another.
+    if existing="$(named_reservation)" && [ "$existing" != "{}" ] && is_managed "$want" "$existing"; then
+      echo "reservation already exists (concurrent replica or restart); kept"
+    else
+      echo "NAME COLLISION: $CAPACITY_NAMESPACE/$RESERVATION_NAME exists and is not the managed reservation; not adopted" >&2
+      return 1
+    fi
+  else
+    echo "reservation create FAILED; response: $out" >&2
+    return 1
+  fi
+}
+
+delete_reservation() {  # name reason
+  if k -n "$CAPACITY_NAMESPACE" delete pod "$1" --ignore-not-found --wait=false >/dev/null; then
+    echo "deleted reservation $CAPACITY_NAMESPACE/$1: $2"
+  else
+    echo "cannot delete reservation $CAPACITY_NAMESPACE/$1 ($2)" >&2
+    return 1
+  fi
+}
+
+bootstrap_once() {
+  local pods ds res list demand desired ready name age phase deleting live=0 failed=0 now named collision=0
+  # Read everything first; on any read error act on nothing.
+  pods="$(k -n "$SANDBOX_NAMESPACE" get pods --field-selector=status.phase=Pending -o json)" \
+    || { echo "cannot list pods in $SANDBOX_NAMESPACE" >&2; return 1; }
+  ds="$(k -n "$INSTALLER_NAMESPACE" get daemonset "$INSTALLER_DAEMONSET" -o json)" \
+    || { echo "cannot read daemonset $INSTALLER_NAMESPACE/$INSTALLER_DAEMONSET" >&2; return 1; }
+  res="$(k -n "$CAPACITY_NAMESPACE" get pods -l "$RESERVATION_LABEL=true" -o json)" \
+    || { echo "cannot list reservations in $CAPACITY_NAMESPACE" >&2; return 1; }
+  demand="$(demand_count "$pods")" && desired="$(jq -e '.status.desiredNumberScheduled // 0' <<<"$ds")" \
+    && ready="$(jq -e '.status.numberReady // 0' <<<"$ds")" \
+    || { echo "cannot evaluate demand or installer status" >&2; return 1; }
+  list="$(jq -r '.items[] | "\(.metadata.name) \(.metadata.creationTimestamp | fromdateiso8601) \(.status.phase // "Pending") \(.metadata.deletionTimestamp != null)"' <<<"$res")" \
+    || { echo "cannot evaluate reservations" >&2; return 1; }
+  named="$(jq -c --arg n "$RESERVATION_NAME" '[.items[] | select(.metadata.name == $n)][0] // {}' <<<"$res")" \
+    || { echo "cannot evaluate reservations" >&2; return 1; }
+  if [ "$named" != "{}" ] && ! is_managed "$(reservation_json)" "$named"; then collision=1; fi
+  now="$(date +%s)"
+  # fd 3, so no command in the loop can consume the list.
+  while read -r -u 3 name age phase deleting; do
+    [ -n "$name" ] || continue
+    [ "$deleting" = false ] || continue
+    if [ "$name" = "$RESERVATION_NAME" ] && [ "$collision" = 1 ]; then
+      echo "NAME COLLISION: $CAPACITY_NAMESPACE/$name carries the reservation label but not the managed shape; left unchanged" >&2
+      failed=1
+    elif [ "$name" != "$RESERVATION_NAME" ]; then delete_reservation "$name" "not the managed name" || failed=1
+    elif [ "$phase" = Succeeded ] || [ "$phase" = Failed ]; then delete_reservation "$name" "phase $phase" || failed=1
+    elif [ "$ready" -ge 1 ]; then delete_reservation "$name" "a verified eval node exists; the autoscaler takes over" || failed=1
+    elif [ "$demand" -eq 0 ]; then delete_reservation "$name" "no pending Sysbox demand" || failed=1
+    elif [ $((now - age)) -gt "$BOOTSTRAP_TTL_SECONDS" ]; then delete_reservation "$name" "older than ${BOOTSTRAP_TTL_SECONDS}s (abandoned or scale-up stuck)" || failed=1
+    else live=1
+    fi
+  done 3<<<"$list"
+  # A reservation being deleted this pass is not replaced until the next pass.
+  if [ "$live" -eq 0 ] && [ "$demand" -ge 1 ] && [ "$desired" -eq 0 ] && [ "$ready" -eq 0 ] \
+      && ! jq -e '.items | length > 0' <<<"$res" >/dev/null; then
+    create_reservation || failed=1
+  fi
+  echo "bootstrap pass: demand=$demand installer_desired=$desired installer_ready=$ready reservation=$live"
+  return "$failed"
+}
+bootstrap_pass() {
+  if bootstrap_once; then date +%s > "$READY"; fi
+}
+
+case "${1:-}" in preflight|gate|expire|bootstrap) write_kubeconfig ;; esac
 case "${1:-}" in
   preflight) : "${NODE_NAME:?}" "${EXPECTED_POOL:?}" "${DEDICATED_TAINT_KEY:?}"; preflight ;;
   gate) : "${NODE_NAME:?}" "${READY_LABEL_KEY:?}" "${LEASE_NAMESPACE:?}"; loop gate_once "${GATE_INTERVAL_SECONDS:-15}" ;;
   expire) : "${READY_LABEL_KEY:?}" "${LEASE_NAMESPACE:?}"; loop expire_pass "${EXPIRE_INTERVAL_SECONDS:-5}" ;;
-  *) echo "usage: $0 preflight|gate|expire" >&2; exit 2 ;;
+  bootstrap)
+    : "${EXPECTED_POOL:?}" "${DEDICATED_TAINT_KEY:?}" "${SANDBOX_NAMESPACE:?}" "${CAPACITY_NAMESPACE:?}"
+    : "${INSTALLER_NAMESPACE:?}" "${INSTALLER_DAEMONSET:?}" "${BOOTSTRAP_IMAGE:?}"
+    BOOTSTRAP_TTL_SECONDS="${BOOTSTRAP_TTL_SECONDS:-900}"
+    [[ "$EXPECTED_POOL" =~ ^[a-z][a-z0-9]{0,11}$ ]] || { echo "REFUSED: invalid pool name" >&2; exit 1; }
+    case "$EXPECTED_POOL" in platform|sandbox) echo "REFUSED: '$EXPECTED_POOL' is a baseline pool" >&2; exit 1 ;; esac
+    [[ "$BOOTSTRAP_TTL_SECONDS" =~ ^[1-9][0-9]{1,4}$ ]] || { echo "REFUSED: BOOTSTRAP_TTL_SECONDS must be 10-99999" >&2; exit 1; }
+    [ "$CAPACITY_NAMESPACE" != "$SANDBOX_NAMESPACE" ] || { echo "REFUSED: reservations need their own namespace" >&2; exit 1; }
+    admission_check
+    loop bootstrap_pass "${BOOTSTRAP_INTERVAL_SECONDS:-10}" ;;
+  *) echo "usage: $0 preflight|gate|expire|bootstrap" >&2; exit 2 ;;
 esac

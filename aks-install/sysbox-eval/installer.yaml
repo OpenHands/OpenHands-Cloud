@@ -290,6 +290,70 @@ spec:
   policyName: openhands-sysbox-eval-gate-expiry
   validationActions: [Deny]
 ---
+# Binding guard. The scheduler can bind from a stale cache: after an
+# unexpected reboot a pod was bound in the first second of the new boot, while
+# the Node still carried the old label and a receipt that no longer matched
+# its bootID. This policy holds such binds at the API. A Binding of a pod in
+# the sandbox namespace to a Sysbox eval node is allowed only while that node,
+# as the API server reads it now, carries the readiness label with a receipt
+# equal to its current bootID and is schedulable. Each eval Node is a param;
+# for any other target node every check passes, so other pools, and pods in
+# other namespaces, are not evaluated against eval nodes at all. With no eval
+# node (pool at zero) there is no param and the bind is allowed
+# (parameterNotFoundAction: Allow). If the API server has not yet seen the new
+# bootID, this check cannot help; the node-local runtime guard still refuses
+# the start. Neither layer prevents a CNI error that a pod already bound hits.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: openhands-sysbox-eval-bind-gate
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: Node
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: kubernetes.io/metadata.name, operator: In, values: [openhands-runtimes]}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods/binding]
+  variables:
+    - name: key
+      expression: "'node-restriction.kubernetes.io/openhands-sysbox-runtime'"
+    - name: receipt
+      expression: "'openhands.dev/sysbox-verified-boot-id'"
+    - name: target
+      expression: "has(object.target) && has(object.target.name) ? object.target.name : ''"
+  validations:
+    - expression: >-
+        params.metadata.name != variables.target || (
+          has(params.metadata.labels) && variables.key in params.metadata.labels &&
+          params.metadata.labels[variables.key] == 'verified' &&
+          has(params.metadata.annotations) && variables.receipt in params.metadata.annotations &&
+          has(params.status) && has(params.status.nodeInfo) && params.status.nodeInfo.bootID != '' &&
+          params.metadata.annotations[variables.receipt] == params.status.nodeInfo.bootID &&
+          !(has(params.spec.unschedulable) && params.spec.unschedulable))
+      messageExpression: >-
+        'binding held: Sysbox eval node ' + variables.target +
+        ' is not verified for its current boot (readiness label, boot receipt or schedulable state)'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: openhands-sysbox-eval-bind-gate
+spec:
+  policyName: openhands-sysbox-eval-bind-gate
+  validationActions: [Deny]
+  paramRef:
+    selector:
+      matchLabels:
+        openhands.dev/sysbox-eval: "true"
+    parameterNotFoundAction: Allow
+---
 # Pods that request sysbox-runc only schedule on dedicated-pool nodes that the
 # registrar has labelled verified. A fresh node lacks the label (kubelets may
 # not set node-restriction.kubernetes.io/ labels), so it gets no sandboxes.
@@ -394,7 +458,7 @@ spec:
               rm -rf /host-run/stage && mkdir -p /host-run/stage/bin /host-run/stage/systemd
               cp -a /opt/sysbox/bin/generic/. /host-run/stage/bin/
               cp -a /opt/sysbox/systemd/. /host-run/stage/systemd/
-              for f in install-sysbox-aks.sh reconcile_containerd.py check-sysbox-host.sh; do
+              for f in install-sysbox-aks.sh reconcile_containerd.py check-sysbox-host.sh sysbox-runc-guard.sh; do
                 cp -L "/scripts/$f" "/host-run/stage/$f"
               done
           securityContext:

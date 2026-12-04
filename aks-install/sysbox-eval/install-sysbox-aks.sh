@@ -21,6 +21,14 @@
 #             node is replaced
 #   verified  /run/openhands-sysbox-aks/verified exists; the node-gate container
 #             also needs kubelet to report the handler before opening the gate
+#
+# Runtime guard: containerd's BinaryName for sysbox-runc is the root-owned
+# wrapper GUARD (sysbox-runc-guard.sh). Until `verified` exists for the
+# current boot, it refuses create/run/restore/start before the real
+# /usr/bin/sysbox-runc runs, and passes discovery (features, --version), state
+# and cleanup through. /run is tmpfs, so after a reboot every Sysbox workload
+# start fails on this node until this script has verified the new boot. It is
+# deleted at the start of every run and on drift, so the same holds then.
 set -euo pipefail
 
 SYSBOX_VERSION="${SYSBOX_VERSION:?}"
@@ -30,6 +38,8 @@ STATE_DIR=/var/lib/openhands-sysbox-aks
 VERIFIED="$RUN_DIR/verified"
 FAILED="$STATE_DIR/FAILED"
 CONFIG=/etc/containerd/config.toml
+GUARD=/usr/local/sbin/openhands-sysbox-runc-guard
+GUARD_SRC="$STAGE/sysbox-runc-guard.sh"
 RECONCILE=(python3 -I "$STAGE/reconcile_containerd.py" --config "$CONFIG" --state-dir "$STATE_DIR")
 REGISTER_TIMEOUT_SECONDS="${REGISTER_TIMEOUT_SECONDS:-120}"
 RESTART_TIMEOUT_SECONDS="${RESTART_TIMEOUT_SECONDS:-120}"
@@ -39,6 +49,35 @@ POLL_SECONDS="${POLL_SECONDS:-3}"
 log() { echo "==> $*"; }
 refuse() { echo "REFUSED: $*" >&2; exit 1; }
 
+umask 022
+
+# --- path safety: checked before anything is written ------------------------
+# A directory is trusted only if it is a real directory (not a symlink), owned
+# by root, and not writable by group or other, and so is every ancestor up to
+# TRUST_TOP. Nothing is re-owned or re-permissioned to make a check pass: an
+# unexpected state is refused and left as found.
+TRUST_TOP=/
+secure_dir() {
+  local meta
+  [ -d "$1" ] && [ ! -L "$1" ] || return 1
+  meta="$(stat -c '%u %a' -- "$1" 2>/dev/null)" || return 1
+  [ "${meta%% *}" = 0 ] && [ $(( 0${meta##* } & 022 )) -eq 0 ]
+}
+secure_chain() {
+  local d="$1"
+  while :; do
+    secure_dir "$d" || return 1
+    if [ "$d" = "$TRUST_TOP" ] || [ "$d" = / ]; then return 0; fi
+    d="${d%/*}"; d="${d:-/}"
+  done
+}
+# The runtime guard trusts `verified` only as a root-owned file that group and
+# other cannot write, in a directory with the same properties. kubelet creates
+# RUN_DIR (hostPath DirectoryOrCreate) as root 0755; anything else is refused
+# here. The guard refuses the same states on its own, so refusing before the
+# stale receipt is removed still fails closed.
+secure_chain "$RUN_DIR" || refuse "$RUN_DIR (or a parent) is a symlink, not root-owned, or writable by group/other"
+secure_dir "$STAGE" || refuse "$STAGE is a symlink, not root-owned, or writable by group/other"
 rm -f "$VERIFIED"
 mkdir -p "$STATE_DIR" && chmod 0700 "$STATE_DIR"
 [ ! -e "$FAILED" ] || { cat "$FAILED" >&2; refuse "an earlier run failed and rolled back on this node; replace the node"; }
@@ -99,6 +138,42 @@ else
 fi
 systemctl is-active --quiet sysbox-mgr || refuse "sysbox-mgr not active"
 systemctl is-active --quiet sysbox-fs || refuse "sysbox-fs not active"
+
+# --- runtime guard: must be in place before BinaryName points at it ---------
+# Root-owned, 0755, byte-identical to the staged copy, in a directory chain
+# only root can write. The directory is checked BEFORE anything is written to
+# it; an insecure or symlinked directory is refused and left untouched. The
+# copy goes to a unique temp file in the same directory and is renamed over
+# the guard, so a concurrent shim never sees a partial file; a failed install
+# removes its temp file.
+GUARD_DIR="${GUARD%/*}"
+guard_intact() {
+  secure_chain "$GUARD_DIR" && [ -f "$GUARD" ] && [ ! -L "$GUARD" ] && cmp -s "$GUARD_SRC" "$GUARD" \
+    && [ "$(stat -c '%u %g %a' -- "$GUARD")" = "0 0 755" ]
+}
+install_guard() {
+  local tmp
+  tmp="$(mktemp -- "$GUARD_DIR/.openhands-sysbox-runc-guard.XXXXXX")" || return 1
+  if cat -- "$GUARD_SRC" > "$tmp" && chown root:root -- "$tmp" && chmod 0755 -- "$tmp" \
+      && cmp -s -- "$GUARD_SRC" "$tmp" && mv -fT -- "$tmp" "$GUARD"; then
+    return 0
+  fi
+  rm -f -- "$tmp"
+  return 1
+}
+[ -f "$GUARD_SRC" ] && [ ! -L "$GUARD_SRC" ] || refuse "staged runtime guard missing in $STAGE"
+if ! guard_intact; then
+  if [ -e "$GUARD_DIR" ] || [ -L "$GUARD_DIR" ]; then
+    secure_chain "$GUARD_DIR" \
+      || refuse "$GUARD_DIR (or a parent) is a symlink, not root-owned, or writable by group/other; runtime guard not written"
+  else
+    secure_chain "${GUARD_DIR%/*}" || refuse "parent of $GUARD_DIR is not a secure root-owned directory; not creating it"
+    install -d -o root -g root -m 0755 -- "$GUARD_DIR"
+  fi
+  log "installing runtime guard $GUARD"
+  install_guard || refuse "could not install the runtime guard at $GUARD (temp file removed)"
+fi
+guard_intact || refuse "runtime guard $GUARD is not a root-owned 0755 copy of the staged guard"
 
 # --- register the runtime; bounded wait; roll back on failure ----------------
 # Every CRI call is bounded: crictl's own deadline plus an outer timeout.
@@ -223,13 +298,14 @@ write_verified() {
 }
 healthy() {
   systemctl is-active --quiet sysbox-mgr && systemctl is-active --quiet sysbox-fs \
-    && [ "$(config_sha)" = "$sha" ] && registered >/dev/null
+    && [ "$(config_sha)" = "$sha" ] && guard_intact && registered >/dev/null
 }
 write_verified
 log "sysbox-runc registered on $(hostname); effective config retained in $STATE_DIR"
 
-# Keep re-checking. On drift (services, CRI registration or config bytes),
-# close the gate; never re-apply automatically.
+# Keep re-checking. On drift (services, CRI registration, config bytes or the
+# guard), close the gate; never re-apply automatically. Deleting `verified`
+# also makes the runtime guard refuse new workload starts.
 while sleep "${VERIFY_INTERVAL_SECONDS:-30}"; do
   if healthy; then
     [ -f "$VERIFIED" ] || log "runtime healthy again"

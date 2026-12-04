@@ -33,6 +33,14 @@ Contract:
     `remove` would leave, so a rollback can check the restored bytes.
   * `verify-cri-restored` checks a live `crictl info` after a rollback: the
     CRI runtime and network are ready, runc is present and sysbox-runc is gone.
+  * BinaryName is the root-owned guard wrapper (sysbox-runc-guard.sh, installed
+    as GUARD_BINARY). It refuses to create, run, restore or start a workload
+    until the installer has verified Sysbox in the current boot, then execs
+    /usr/bin/sysbox-runc. An existing managed block is replaced only if it is
+    one this helper wrote: either the current form or the earlier form that
+    pointed BinaryName straight at /usr/bin/sysbox-runc. That migration is
+    an ordinary apply (exit 10, then a containerd restart). Any other content
+    between the markers is refused.
   * Exit codes: 0 no change, 10 changed (or would change, for `plan`),
     3 refused, 1 error.
 
@@ -55,7 +63,12 @@ PLUGIN = "io.containerd.cri.v1.runtime"
 LEGACY_PLUGIN = "io.containerd.grpc.v1.cri"
 HANDLER = "sysbox-runc"
 SUPPORTED_VERSIONS = (2, 3)
-BINARY = "/usr/bin/sysbox-runc"
+# containerd calls the guard; the guard execs the real runtime.
+RUNTIME_BINARY = "/usr/bin/sysbox-runc"
+GUARD_BINARY = "/usr/local/sbin/openhands-sysbox-runc-guard"
+BINARY = GUARD_BINARY
+# BinaryName values of managed blocks written by earlier versions of this helper.
+KNOWN_BLOCK_BINARIES = (GUARD_BINARY, RUNTIME_BINARY)
 BEGIN = "# BEGIN openhands-sysbox-aks-eval (managed block; do not edit)"
 END = "# END openhands-sysbox-aks-eval"
 
@@ -66,14 +79,14 @@ class Refused(Exception):
     """The host is in a state this helper does not own or understand."""
 
 
-def render_block(systemd_cgroup: bool) -> str:
+def render_block(systemd_cgroup: bool, binary: str = BINARY) -> str:
     return (
         f"\n{BEGIN}\n"
         f'[plugins."{PLUGIN}".containerd.runtimes.{HANDLER}]\n'
         '  runtime_type = "io.containerd.runc.v2"\n'
         '  pod_annotations = ["nestybox.sysbox-runtime"]\n'
         f'[plugins."{PLUGIN}".containerd.runtimes.{HANDLER}.options]\n'
-        f'  BinaryName = "{BINARY}"\n'
+        f'  BinaryName = "{binary}"\n'
         f"  SystemdCgroup = {'true' if systemd_cgroup else 'false'}\n"
         f"{END}\n"
     )
@@ -97,7 +110,22 @@ def split_managed(text: str) -> tuple[str, str | None]:
     start = text.find("\n" + BEGIN)
     if start < 0 or not text.endswith(END + "\n") or start > text.index(END):
         raise Refused("managed block is malformed or content was added after it")
-    return text[:start], text[start:]
+    block = text[start:]
+    check_block(block)
+    return text[:start], block
+
+
+def check_block(block: str) -> None:
+    """Accept only a block this helper wrote (current or earlier BinaryName)."""
+    cfg = _parse(block, "managed block")
+    systemd = None
+    for binary in KNOWN_BLOCK_BINARIES:
+        for value in (True, False):
+            if block == render_block(value, binary):
+                systemd = value
+    if systemd is None:
+        names = _runtimes(cfg, PLUGIN).get(HANDLER, {}).get("options", {}).get("BinaryName")
+        raise Refused(f"managed block was edited or is unknown (BinaryName {names!r}); refusing to replace it")
 
 
 def _parse(text: str, what: str) -> dict:
