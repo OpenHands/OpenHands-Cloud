@@ -9,6 +9,8 @@ on:
       # not only when the test itself is edited.
       - 'charts/**'
       - 'replicated/**'
+      # test_aks_sysbox_eval.py covers the AKS Sysbox evaluation helpers.
+      - 'aks-install/**'
       - '.github/workflows/deploy-replicated.yml'
       - '.github/workflows/e2e-replicated.yml'
       - '.github/workflows/release-gate.yml'
@@ -62,19 +64,67 @@ jobs:
         env:
           KEYCLOAK_BACKUP_TEST_POSTGRES_IMAGE: postgres:16
           WEBHOOK_TEST_POSTGRES_IMAGE: postgres:16
+          # The AKS Sysbox admission-policy (CEL) cases run here; without
+          # cel-python they fail instead of skipping.
+          AKS_SYSBOX_EVAL_REQUIRE_CEL: '1'
+        # opentelemetry-api 1.46.0 made get_logger()'s version and provider
+        # keyword-only, but FastAPI's native telemetry middleware (0.164.0,
+        # 0.165.1) still passes them positionally, so every request to the
+        # callback servers raises TypeError. Keep this bound in step with the
+        # inline script metadata of create_github_app.py and
+        # create_chart_bump_dispatcher.py; drop it once FastAPI fixes the call.
         run: >-
           uv run
           --with pytest
           --with requests
           --with PyGithub
           --with fastapi
+          --with 'opentelemetry-api<1.46'
           --with uvicorn
           --with httpx
           --with ruamel.yaml
           --with PyYAML
           --with psycopg2-binary
+          --with cel-python
           python -m pytest scripts -q
           --ignore=scripts/test_keycloak_admin_password.py
+
+  # The AKS Sysbox host-side checks that need root (root-owned guard install,
+  # chown of the receipt, ownership refusals) skip in the job above, which
+  # runs unprivileged. This job runs only that file, as root, with the CEL
+  # evaluator, and fails if any of its tests is skipped.
+  aks-sysbox-eval-root:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Run AKS Sysbox evaluation tests as root (no skips allowed)
+        run: |
+          sudo env "PATH=$PATH" AKS_SYSBOX_EVAL_REQUIRE_CEL=1 \
+            UV_CACHE_DIR="$RUNNER_TEMP/uv-root-cache" \
+            uv run --python 3.12 --with pytest --with PyYAML --with cel-python \
+            python -m pytest scripts/test_aks_sysbox_eval.py -q -rs -p no:cacheprovider \
+            --junitxml="$RUNNER_TEMP/aks-sysbox-root.xml"
+          python3 - "$RUNNER_TEMP/aks-sysbox-root.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+          n = {k: sum(int(s.get(k, 0)) for s in suites) for k in ("tests", "skipped", "failures", "errors")}
+          print(n)
+          for case in root.iter("testcase"):
+              for child in case:
+                  if child.tag == "skipped":
+                      print(f"unexpected skip: {case.get('name')}: {child.get('message', '')}")
+          sys.exit(0 if n["tests"] > 0 and not (n["skipped"] or n["failures"] or n["errors"]) else 1)
+          PY
 
   # 26.8.0 is the patch-upgrade source and 26.8.2 the shipped version; one job each keeps
   # every job in its timeout.
