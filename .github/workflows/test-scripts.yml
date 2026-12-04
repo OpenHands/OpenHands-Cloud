@@ -9,6 +9,8 @@ on:
       # not only when the test itself is edited.
       - 'charts/**'
       - 'replicated/**'
+      # test_aks_sysbox_eval.py covers the AKS Sysbox evaluation helpers.
+      - 'aks-install/**'
       - '.github/workflows/deploy-replicated.yml'
       - '.github/workflows/e2e-replicated.yml'
       - '.github/workflows/release-gate.yml'

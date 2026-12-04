@@ -31,7 +31,10 @@ has not been run end to end on a fresh cluster.
   installer or modify containerd. The values template sets an empty
   `RUNTIME_CLASS`, `SET_HOST_USERS: "false"`, and a dedicated sandbox selector.
   Docker/Compose inside the sandbox is unavailable; runc does not provide Sysbox's
-  additional isolation.
+  additional isolation. The only exception is the explicitly opt-in, evaluation-only
+  Sysbox path on a separate dedicated pool in `aks-install/sysbox-eval/`. Follow its
+  README; never use `charts/infra` Sysbox (k0s-specific) or upstream
+  `sysbox-deploy-k8s` on AKS.
 
 ## Ask the user before starting
 
