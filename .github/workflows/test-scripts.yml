@@ -64,12 +64,19 @@ jobs:
         env:
           KEYCLOAK_BACKUP_TEST_POSTGRES_IMAGE: postgres:16
           WEBHOOK_TEST_POSTGRES_IMAGE: postgres:16
+        # opentelemetry-api 1.46.0 made get_logger()'s version and provider
+        # keyword-only, but FastAPI's native telemetry middleware (0.164.0,
+        # 0.165.1) still passes them positionally, so every request to the
+        # callback servers raises TypeError. Keep this bound in step with the
+        # inline script metadata of create_github_app.py and
+        # create_chart_bump_dispatcher.py; drop it once FastAPI fixes the call.
         run: >-
           uv run
           --with pytest
           --with requests
           --with PyGithub
           --with fastapi
+          --with 'opentelemetry-api<1.46'
           --with uvicorn
           --with httpx
           --with ruamel.yaml
