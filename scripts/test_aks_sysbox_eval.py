@@ -1320,8 +1320,20 @@ GUARD = EVAL / "sysbox-runc-guard.sh"
 SH = shutil.which("dash") or "/bin/sh"  # Ubuntu's /bin/sh is dash
 
 
+# The shipped guard trusts only uid 0 for the receipt and its directory.
+GUARD_TRUSTED_UID_LINE = '    [ "$1" = 0 ] || return 1\n'
+
+
 def make_guard(tmp_path, *, receipt="boot-now", receipt_mode=0o644, dir_mode=0o755, owner=0,
-               symlink=False):
+               symlink=False, trusted_uid=None):
+    """A copy of the shipped guard with its paths pointed into tmp_path.
+
+    Test-local owner adaptation: the copy trusts `trusted_uid` (default: the
+    uid running the tests) instead of 0, so the positive and mode/symlink
+    paths are exercised as root and as an unprivileged CI user alike. Only
+    this one line changes, and only in the copy; the shipped file is checked
+    to trust uid 0 alone (test_guard_is_posix_sh_and_never_reads_its_paths_from_the_environment).
+    """
     run = tmp_path / "run"
     run.mkdir()
     os.chmod(run, dir_mode)
@@ -1335,6 +1347,9 @@ def make_guard(tmp_path, *, receipt="boot-now", receipt_mode=0o644, dir_mode=0o7
                      ("BOOT_ID=/proc/sys/kernel/random/boot_id", f"BOOT_ID={tmp_path}/boot_id")):
         assert script.count(old) == 1
         script = script.replace(old, new)
+    trusted_uid = os.geteuid() if trusted_uid is None else trusted_uid
+    assert script.count(GUARD_TRUSTED_UID_LINE) == 1
+    script = script.replace(GUARD_TRUSTED_UID_LINE, f'    [ "$1" = {int(trusted_uid)} ] || return 1\n')
     guard = tmp_path / "guard"
     guard.write_text(script)
     guard.chmod(0o755)
@@ -1401,11 +1416,20 @@ def test_guard_execs_sysbox_with_identical_arguments_once_verified_for_this_boot
 ], ids=["group-writable", "other-writable", "dir-group-writable", "dir-world-writable", "not-root-owned",
         "symlink"])
 def test_guard_trusts_only_a_protected_root_owned_receipt(tmp_path, kwargs):
-    if os.geteuid() != 0:
-        pytest.skip("ownership checks need root, as on the host")
+    if "owner" in kwargs and os.geteuid() != 0:
+        pytest.skip("chown to another uid needs root, as on the host")
     guard = make_guard(tmp_path, **kwargs)
     result, ran, _ = run_guard(tmp_path, guard, *[a.replace("LOGFILE", "/dev/null") for a in SHIM_CREATE])
     assert result.returncode == 1 and not ran
+
+
+def test_guard_refuses_a_receipt_owned_by_any_uid_but_the_trusted_one(tmp_path):
+    # Runs as root and unprivileged: the files belong to the test's uid, and
+    # the guard copy trusts a different one (0 when unprivileged, as shipped).
+    other = 0 if os.geteuid() != 0 else 4242
+    guard = make_guard(tmp_path, trusted_uid=other)
+    result, ran, _ = run_guard(tmp_path, guard, *[a.replace("LOGFILE", "/dev/null") for a in SHIM_CREATE])
+    assert result.returncode == 1 and not ran and "refusing 'create'" in result.stderr
 
 
 @pytest.mark.parametrize("args", [
@@ -1430,6 +1454,8 @@ def test_guard_is_posix_sh_and_never_reads_its_paths_from_the_environment():
                   "BOOT_ID=/proc/sys/kernel/random/boot_id\n"):
         assert const in text
     assert "${REAL:-" not in text and "${RECEIPT:-" not in text
+    # Only uid 0 is trusted; the test-only owner adaptation never ships.
+    assert text.count(GUARD_TRUSTED_UID_LINE) == 1 and text.count('[ "$1" = ') == 1
     # The refusal happens before the only exec of the real runtime on that path.
     assert text.index('refuse "${sub}"') > text.index("exec \"$REAL\" \"$@\"")
     assert text.count('exec "$REAL" "$@"') == 2
