@@ -303,6 +303,14 @@ spec:
 # (parameterNotFoundAction: Allow). If the API server has not yet seen the new
 # bootID, this check cannot help; the node-local runtime guard still refuses
 # the start. Neither layer prevents a CNI error that a pod already bound hits.
+#
+# Direct assignment. A pod created with spec.nodeName already set never goes
+# through the scheduler or pods/binding. The same check therefore also applies
+# to a pod CREATE in the sandbox namespace that sets spec.nodeName AND
+# runtimeClassName sysbox-runc. Pods of other runtime classes, pods created
+# without nodeName (including those pinned by a kubernetes.io/hostname
+# nodeSelector or affinity, which the scheduler then binds through the check
+# above), and other namespaces are unaffected.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -320,14 +328,21 @@ spec:
       - apiGroups: [""]
         apiVersions: [v1]
         operations: [CREATE]
-        resources: [pods/binding]
+        resources: [pods, pods/binding]
   variables:
     - name: key
       expression: "'node-restriction.kubernetes.io/openhands-sysbox-runtime'"
     - name: receipt
       expression: "'openhands.dev/sysbox-verified-boot-id'"
+    - name: isBinding
+      expression: "request.subResource == 'binding'"
     - name: target
-      expression: "has(object.target) && has(object.target.name) ? object.target.name : ''"
+      expression: >-
+        variables.isBinding
+          ? (has(object.target) && has(object.target.name) ? object.target.name : '')
+          : (request.subResource == '' && has(object.spec) &&
+             has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'sysbox-runc' &&
+             has(object.spec.nodeName) ? object.spec.nodeName : '')
   validations:
     - expression: >-
         params.metadata.name != variables.target || (
@@ -338,7 +353,8 @@ spec:
           params.metadata.annotations[variables.receipt] == params.status.nodeInfo.bootID &&
           !(has(params.spec.unschedulable) && params.spec.unschedulable))
       messageExpression: >-
-        'binding held: Sysbox eval node ' + variables.target +
+        (variables.isBinding ? 'binding held' : 'direct node assignment held') +
+        ': Sysbox eval node ' + variables.target +
         ' is not verified for its current boot (readiness label, boot receipt or schedulable state)'
 ---
 apiVersion: admissionregistration.k8s.io/v1

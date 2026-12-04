@@ -46,8 +46,14 @@
 #              deletes it once a node is verified (DaemonSet numberReady >= 1),
 #              when demand is gone, or after BOOTSTRAP_TTL_SECONDS. It never
 #              touches nodes, labels or sandbox pods; once seeded, the
-#              autoscaler scales out as before. All state is in the API, so a
-#              restart or a second replica converges on the same single pod.
+#              autoscaler scales out as before. Demand is bounded so a pod the
+#              pool can never fit cannot cycle the pool forever: only pods
+#              created within BOOTSTRAP_DEMAND_MAX_AGE_SECONDS count, and each
+#              pod (by UID) can trigger at most BOOTSTRAP_MAX_SEEDS_PER_POD
+#              reservations (in memory; a restart resets it, the age bound
+#              does not). Every delete carries a UID precondition. The
+#              reservation itself is in the API, so a restart or a second
+#              replica converges on the same single pod.
 set -euo pipefail
 HANDLER=sysbox-runc
 READY_VALUE=verified
@@ -310,14 +316,19 @@ expire_pass() {
 # --- bootstrap --------------------------------------------------------------
 RESERVATION_NAME=sysbox-capacity-bootstrap
 RESERVATION_LABEL=openhands.dev/sysbox-capacity-reservation
+declare -A SEEDS=()  # demand pod UID -> reservations created while it was pending
 
 # Sandbox pods that want Sysbox and that the scheduler has given up on for
-# now. Read-only; the pods are never modified.
-demand_count() {
-  jq '[.items[] | select(.spec.runtimeClassName == "sysbox-runc")
+# now, one "uid age_seconds" line each. Read-only; the pods are never
+# modified. A pod without a UID or a readable creationTimestamp is reported
+# with age -1 (never fresh).
+demand_pods() {  # pods_json now
+  jq -r --argjson now "$2" '.items[] | select(.spec.runtimeClassName == "sysbox-runc")
        | select((.spec.nodeName // "") == "" and .metadata.deletionTimestamp == null)
        | select(any(.status.conditions[]?; .type == "PodScheduled" and .status == "False"
-                    and .reason == "Unschedulable"))] | length' <<<"$1"
+                    and .reason == "Unschedulable"))
+       | ((.metadata.uid // "") | if . == "" then "-" else . end) + " " +
+         ((try ($now - (.metadata.creationTimestamp | fromdateiso8601)) catch (-1)) | tostring)' <<<"$1"
 }
 
 reservation_json() {
@@ -347,6 +358,28 @@ named_reservation() {
   jq -ce --arg n "$RESERVATION_NAME" '[.items[] | select(.metadata.name == $n)] | if length == 0 then {} else .[0] end' \
     <<<"$out" || return 1
 }
+# Ownership fingerprint, independent of pool, image and toleration details:
+# what every reservation this bootstrap has ever created looks like, and what
+# no workload would. Only a pod with it may be deleted when it is not exactly
+# the current managed shape (a reservation left by an earlier configuration,
+# or under a stray name). Anything else is foreign and is never touched.
+is_reservation_shaped() {
+  jq -e --arg lbl "$RESERVATION_LABEL" --arg taint "$DEDICATED_TAINT_KEY" '
+    (.metadata.labels[$lbl] // "") == "true"
+    and (.metadata.labels["app.kubernetes.io/name"] // "") == "sysbox-capacity-reservation"
+    and ((.metadata.ownerReferences // []) | length == 0)
+    and ((.spec.runtimeClassName // "") == "")
+    and .spec.automountServiceAccountToken == false
+    and ((.spec.nodeSelector // {})[$taint] // "") == "true"
+    and ((.spec.containers // []) | length == 1 and .[0].name == "pause"
+         and ((.[0].image // "") | test("^([a-z0-9.-]+(:[0-9]+)?/)?([a-z0-9._-]+/)*pause(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?$")))
+    and all(.spec.tolerations[]?; ((.key // "") | IN($taint, "node.kubernetes.io/not-ready",
+        "node.kubernetes.io/unreachable", "node.kubernetes.io/memory-pressure")))
+    and ((.spec.initContainers // []) | length == 0)
+    and ((.spec.ephemeralContainers // []) | length == 0)
+    and ((.spec.volumes // []) | length == 0)
+  ' <<<"$1" >/dev/null
+}
 # True only for a pod with the managed label and exactly the managed shape:
 # selector, the dedicated toleration (plus those Kubernetes adds itself, as
 # the reservation policy allows), the pinned image as its only container, and
@@ -354,6 +387,7 @@ named_reservation() {
 # under the fixed name is foreign or from another configuration.
 is_managed() {
   local want="$1" have="$2"
+  is_reservation_shaped "$have" || return 1
   jq -e --argjson w "$want" --arg lbl "$RESERVATION_LABEL" '
     (.metadata.labels[$lbl] // "") == "true"
     and (.spec.nodeSelector // {}) == $w.spec.nodeSelector
@@ -385,9 +419,19 @@ admission_check() {
       echo "existing managed reservation $CAPACITY_NAMESPACE/$RESERVATION_NAME found at start; resuming reconciliation"
       return 0
     fi
-    echo "REFUSED: $CAPACITY_NAMESPACE/$RESERVATION_NAME exists but is not this bootstrap's managed reservation" \
-      "(foreign, or created with another pool, image or shape); it was not changed. Inspect and delete it by hand." >&2
-    exit 1
+    if ! is_reservation_shaped "$existing"; then
+      echo "REFUSED: $CAPACITY_NAMESPACE/$RESERVATION_NAME exists but is not a reservation this bootstrap created" \
+        "(foreign shape or owner); it was not changed. Inspect and delete it by hand." >&2
+      exit 1
+    fi
+    # Ours, from an earlier pool, image or shape (or already being deleted):
+    # delete exactly that object (UID precondition), wait for the name to be
+    # free, then check the current shape in a dry run like a fresh start.
+    if jq -e '.metadata.deletionTimestamp == null' <<<"$existing" >/dev/null; then
+      delete_reservation "$RESERVATION_NAME" "$(jq -r '.metadata.uid // ""' <<<"$existing")" \
+        "old-shape reservation from an earlier configuration; replacing" || exit 1
+    fi
+    wait_name_free || { echo "REFUSED: $CAPACITY_NAMESPACE/$RESERVATION_NAME still exists after deletion; retrying on restart" >&2; exit 1; }
   fi
   if out="$(k create --dry-run=server -o name -f - <<<"$want" 2>&1)"; then
     echo "reservation admission ok (server dry run): $out"
@@ -418,17 +462,34 @@ create_reservation() {
   fi
 }
 
-delete_reservation() {  # name reason
-  if k -n "$CAPACITY_NAMESPACE" delete pod "$1" --ignore-not-found --wait=false >/dev/null; then
-    echo "deleted reservation $CAPACITY_NAMESPACE/$1: $2"
+# Delete exactly the object that was read: the API refuses (409) if the name
+# now belongs to a different pod. Gone already counts as deleted.
+delete_reservation() {  # name uid reason
+  local out
+  [[ "$2" =~ ^[0-9a-f-]{8,64}$ ]] || { echo "cannot delete $CAPACITY_NAMESPACE/$1 ($3): no valid UID was read; left unchanged" >&2; return 1; }
+  if out="$(k delete --raw "/api/v1/namespaces/$CAPACITY_NAMESPACE/pods/$1" -f - 2>&1 >/dev/null \
+        <<<"{\"kind\":\"DeleteOptions\",\"apiVersion\":\"v1\",\"preconditions\":{\"uid\":\"$2\"}}")"; then
+    echo "deleted reservation $CAPACITY_NAMESPACE/$1 uid=$2: $3"
+  elif grep -qi 'NotFound\|not found' <<<"$out"; then
+    echo "reservation $CAPACITY_NAMESPACE/$1 uid=$2 already gone ($3)"
   else
-    echo "cannot delete reservation $CAPACITY_NAMESPACE/$1 ($2)" >&2
+    echo "cannot delete reservation $CAPACITY_NAMESPACE/$1 uid=$2 ($3); response: $out" >&2
     return 1
   fi
 }
+wait_name_free() {
+  local i existing
+  for i in $(seq 1 "${BOOTSTRAP_DELETE_WAIT_SECONDS:-30}"); do
+    existing="$(named_reservation)" || return 1
+    [ "$existing" != "{}" ] || return 0
+    sleep 1
+  done
+  return 1
+}
 
 bootstrap_once() {
-  local pods ds res list demand desired ready name age phase deleting live=0 failed=0 now named collision=0
+  local pods ds res list demand desired ready name uid age phase deleting live=0 failed=0 now named collision=0
+  local dlist fresh=() stale=0 eligible=0 u a item shaped
   # Read everything first; on any read error act on nothing.
   pods="$(k -n "$SANDBOX_NAMESPACE" get pods --field-selector=status.phase=Pending -o json)" \
     || { echo "cannot list pods in $SANDBOX_NAMESPACE" >&2; return 1; }
@@ -436,36 +497,66 @@ bootstrap_once() {
     || { echo "cannot read daemonset $INSTALLER_NAMESPACE/$INSTALLER_DAEMONSET" >&2; return 1; }
   res="$(k -n "$CAPACITY_NAMESPACE" get pods -l "$RESERVATION_LABEL=true" -o json)" \
     || { echo "cannot list reservations in $CAPACITY_NAMESPACE" >&2; return 1; }
-  demand="$(demand_count "$pods")" && desired="$(jq -e '.status.desiredNumberScheduled // 0' <<<"$ds")" \
+  now="$(date +%s)"
+  dlist="$(demand_pods "$pods" "$now")" && desired="$(jq -e '.status.desiredNumberScheduled // 0' <<<"$ds")" \
     && ready="$(jq -e '.status.numberReady // 0' <<<"$ds")" \
     || { echo "cannot evaluate demand or installer status" >&2; return 1; }
-  list="$(jq -r '.items[] | "\(.metadata.name) \(.metadata.creationTimestamp | fromdateiso8601) \(.status.phase // "Pending") \(.metadata.deletionTimestamp != null)"' <<<"$res")" \
+  list="$(jq -r '.items[] | "\(.metadata.name) \(.metadata.uid // "-") \(.metadata.creationTimestamp | fromdateiso8601) \(.status.phase // "Pending") \(.metadata.deletionTimestamp != null)"' <<<"$res")" \
     || { echo "cannot evaluate reservations" >&2; return 1; }
+  # Fresh demand only; each pod has a bounded number of reservations.
+  while read -r u a; do
+    [ -n "$u" ] || continue
+    if [ "$u" != - ] && [ "$a" -ge 0 ] && [ "$a" -le "$BOOTSTRAP_DEMAND_MAX_AGE_SECONDS" ]; then
+      fresh+=("$u")
+      [ "${SEEDS[$u]:-0}" -ge "$BOOTSTRAP_MAX_SEEDS_PER_POD" ] || eligible=$((eligible + 1))
+    else
+      stale=$((stale + 1))
+    fi
+  done <<<"$dlist"
+  demand=${#fresh[@]}
+  for u in "${!SEEDS[@]}"; do  # forget pods that are no longer pending
+    [[ " ${fresh[*]} " == *" $u "* ]] || unset "SEEDS[$u]"
+  done
   named="$(jq -c --arg n "$RESERVATION_NAME" '[.items[] | select(.metadata.name == $n)][0] // {}' <<<"$res")" \
     || { echo "cannot evaluate reservations" >&2; return 1; }
   if [ "$named" != "{}" ] && ! is_managed "$(reservation_json)" "$named"; then collision=1; fi
-  now="$(date +%s)"
   # fd 3, so no command in the loop can consume the list.
-  while read -r -u 3 name age phase deleting; do
+  while read -r -u 3 name uid age phase deleting; do
     [ -n "$name" ] || continue
     [ "$deleting" = false ] || continue
-    if [ "$name" = "$RESERVATION_NAME" ] && [ "$collision" = 1 ]; then
-      echo "NAME COLLISION: $CAPACITY_NAMESPACE/$name carries the reservation label but not the managed shape; left unchanged" >&2
-      failed=1
-    elif [ "$name" != "$RESERVATION_NAME" ]; then delete_reservation "$name" "not the managed name" || failed=1
-    elif [ "$phase" = Succeeded ] || [ "$phase" = Failed ]; then delete_reservation "$name" "phase $phase" || failed=1
-    elif [ "$ready" -ge 1 ]; then delete_reservation "$name" "a verified eval node exists; the autoscaler takes over" || failed=1
-    elif [ "$demand" -eq 0 ]; then delete_reservation "$name" "no pending Sysbox demand" || failed=1
-    elif [ $((now - age)) -gt "$BOOTSTRAP_TTL_SECONDS" ]; then delete_reservation "$name" "older than ${BOOTSTRAP_TTL_SECONDS}s (abandoned or scale-up stuck)" || failed=1
+    if [ "$name" != "$RESERVATION_NAME" ] || [ "$collision" = 1 ]; then
+      # Not exactly the managed reservation. Delete it only if it carries the
+      # ownership fingerprint (an old-shape or stray reservation of ours).
+      item="$(jq -c --arg n "$name" '[.items[] | select(.metadata.name == $n)][0]' <<<"$res")"
+      if is_reservation_shaped "$item"; then
+        if [ "$name" = "$RESERVATION_NAME" ]; then
+          delete_reservation "$name" "$uid" "old-shape reservation from an earlier configuration; replacing" || failed=1
+        else
+          delete_reservation "$name" "$uid" "not the managed name" || failed=1
+        fi
+      else
+        echo "NAME COLLISION: $CAPACITY_NAMESPACE/$name carries the reservation label but is not a reservation this bootstrap created; left unchanged" >&2
+        failed=1
+      fi
+    elif [ "$phase" = Succeeded ] || [ "$phase" = Failed ]; then delete_reservation "$name" "$uid" "phase $phase" || failed=1
+    elif [ "$ready" -ge 1 ]; then delete_reservation "$name" "$uid" "a verified eval node exists; the autoscaler takes over" || failed=1
+    elif [ "$demand" -eq 0 ]; then delete_reservation "$name" "$uid" "no pending Sysbox demand within ${BOOTSTRAP_DEMAND_MAX_AGE_SECONDS}s" || failed=1
+    elif [ $((now - age)) -gt "$BOOTSTRAP_TTL_SECONDS" ]; then delete_reservation "$name" "$uid" "older than ${BOOTSTRAP_TTL_SECONDS}s (abandoned or scale-up stuck)" || failed=1
     else live=1
     fi
   done 3<<<"$list"
   # A reservation being deleted this pass is not replaced until the next pass.
   if [ "$live" -eq 0 ] && [ "$demand" -ge 1 ] && [ "$desired" -eq 0 ] && [ "$ready" -eq 0 ] \
       && ! jq -e '.items | length > 0' <<<"$res" >/dev/null; then
-    create_reservation || failed=1
+    if [ "$eligible" -eq 0 ]; then
+      echo "not seeding: every pending Sysbox pod already had $BOOTSTRAP_MAX_SEEDS_PER_POD reservation(s); a new pod will be seeded again"
+    elif create_reservation; then
+      for u in "${fresh[@]}"; do SEEDS[$u]=$(( ${SEEDS[$u]:-0} + 1 )); done
+    else
+      failed=1
+    fi
   fi
-  echo "bootstrap pass: demand=$demand installer_desired=$desired installer_ready=$ready reservation=$live"
+  echo "bootstrap pass: demand=$demand stale=$stale exhausted=$((demand - eligible)) installer_desired=$desired installer_ready=$ready reservation=$live"
   return "$failed"
 }
 bootstrap_pass() {
@@ -481,9 +572,14 @@ case "${1:-}" in
     : "${EXPECTED_POOL:?}" "${DEDICATED_TAINT_KEY:?}" "${SANDBOX_NAMESPACE:?}" "${CAPACITY_NAMESPACE:?}"
     : "${INSTALLER_NAMESPACE:?}" "${INSTALLER_DAEMONSET:?}" "${BOOTSTRAP_IMAGE:?}"
     BOOTSTRAP_TTL_SECONDS="${BOOTSTRAP_TTL_SECONDS:-900}"
+    BOOTSTRAP_DEMAND_MAX_AGE_SECONDS="${BOOTSTRAP_DEMAND_MAX_AGE_SECONDS:-1800}"
+    BOOTSTRAP_MAX_SEEDS_PER_POD="${BOOTSTRAP_MAX_SEEDS_PER_POD:-2}"
     [[ "$EXPECTED_POOL" =~ ^[a-z][a-z0-9]{0,11}$ ]] || { echo "REFUSED: invalid pool name" >&2; exit 1; }
     case "$EXPECTED_POOL" in platform|sandbox) echo "REFUSED: '$EXPECTED_POOL' is a baseline pool" >&2; exit 1 ;; esac
     [[ "$BOOTSTRAP_TTL_SECONDS" =~ ^[1-9][0-9]{1,4}$ ]] || { echo "REFUSED: BOOTSTRAP_TTL_SECONDS must be 10-99999" >&2; exit 1; }
+    [[ "$BOOTSTRAP_DEMAND_MAX_AGE_SECONDS" =~ ^[1-9][0-9]{1,5}$ ]] \
+      || { echo "REFUSED: BOOTSTRAP_DEMAND_MAX_AGE_SECONDS must be 10-999999" >&2; exit 1; }
+    [[ "$BOOTSTRAP_MAX_SEEDS_PER_POD" =~ ^[1-9]$ ]] || { echo "REFUSED: BOOTSTRAP_MAX_SEEDS_PER_POD must be 1-9" >&2; exit 1; }
     [ "$CAPACITY_NAMESPACE" != "$SANDBOX_NAMESPACE" ] || { echo "REFUSED: reservations need their own namespace" >&2; exit 1; }
     admission_check
     loop bootstrap_pass "${BOOTSTRAP_INTERVAL_SECONDS:-10}" ;;

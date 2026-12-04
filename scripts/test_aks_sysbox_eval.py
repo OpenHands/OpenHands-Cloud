@@ -867,6 +867,9 @@ if args[0] == "restart":
         sys.exit(1)
     if os.path.exists(down):
         os.remove(down)
+    # containerd reads its config only when it starts: snapshot what it loaded.
+    cfg = os.environ["FAKE_CONFIG"]
+    open(T + "/loaded.toml", "w").write(open(cfg).read() if os.path.exists(cfg) else "")
     sys.exit(0)
 if args[0] == "is-active":
     unit = args[-1]
@@ -896,7 +899,8 @@ if fail_first:
     open(T + "/cri-calls", "w").write(str(n + 1))
     if n < fail_first:
         sys.exit(1)
-cfg = open(os.environ["FAKE_CONFIG"]).read() if os.path.exists(os.environ["FAKE_CONFIG"]) else ""
+loaded = T + "/loaded.toml"  # the config the running containerd loaded, not the bytes on disk now
+cfg = open(loaded).read() if os.path.exists(loaded) else ""
 ready = os.environ.get("FAKE_PROBE") != "not-ready"
 info = {"config": {"containerd": {"runtimes": {"runc": {}}}},
         "status": {"conditions": [{"type": "RuntimeReady", "status": True},
@@ -921,9 +925,14 @@ FAKE_RECONCILE = """reconcile() {
       error-after-write) "${real[@]}" apply; echo "ERROR: injected directory fsync failure" >&2; return 1 ;;
       error-unknown-bytes) printf 'garbage\\n' > "$CONFIG"; return 1 ;;
       success-wrong-bytes) "${real[@]}" apply; printf '# drift\\n' >> "$CONFIG"; return 10 ;;
+      not-durable) "${real[@]}" apply; echo "ERROR: injected directory fsync failure" >&2; return 4 ;;
     esac
   fi
   if [ "$1" = remove ] && [ "${FAKE_REMOVE:-}" = fail ]; then echo "ERROR: injected" >&2; return 1; fi
+  if [ "$1" = remove ] && [ "${FAKE_REMOVE:-}" = not-durable ]; then
+    "${real[@]}" remove; [ $? -eq 10 ] || return 1
+    echo "ERROR: injected directory fsync failure" >&2; return 4
+  fi
   if [ "$1" = remove ] && [ "${FAKE_REMOVE:-}" = wrong-bytes ]; then
     python3 -I "$STAGE/reconcile_containerd.py" --config "$CONFIG" --state-dir "$STATE_DIR" remove
     [ $? -eq 10 ] || return 1
@@ -951,6 +960,7 @@ def run_register(tmp_path, *, config=AKS_V3, registers=False, restart="ok", remo
     (bin_dir / "python3").symlink_to(sys.executable)
     cfg = tmp_path / "config.toml"
     cfg.write_text(config)
+    (tmp_path / "loaded.toml").write_text(config)  # containerd is running on the pre-apply bytes
     harness = f"""set -euo pipefail
 STAGE="{EVAL}"; CONFIG="{cfg}"; STATE_DIR="{state}"; FAILED="{state}/FAILED"
 REGISTER_TIMEOUT_SECONDS=1; RESTART_TIMEOUT_SECONDS=2; ROLLBACK_PROBE_TIMEOUT_SECONDS=1; POLL_SECONDS=0.1
@@ -1085,8 +1095,74 @@ def test_directory_fsync_failure_reports_an_error_after_the_bytes_landed(tmp_pat
         return real_fsync(fd)
 
     monkeypatch.setattr(rc.os, "fsync", fsync)
-    assert rc.main(["apply", "--config", str(cfg), "--state-dir", str(tmp_path / "state")]) == rc.EXIT_ERROR
+    # A distinct exit: the bytes were replaced (live) but not certified durable.
+    assert rc.main(["apply", "--config", str(cfg), "--state-dir", str(tmp_path / "state")]) == rc.EXIT_NOT_DURABLE
     assert cfg.read_text() == rc.plan(AKS_V3)
+    assert rc.EXIT_NOT_DURABLE not in (rc.EXIT_UNCHANGED, rc.EXIT_CHANGED, rc.EXIT_REFUSED, rc.EXIT_ERROR)
+
+
+def test_file_fsync_failure_before_the_replace_is_a_plain_error_with_the_original_in_place(tmp_path, monkeypatch):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(AKS_V3)
+
+    def fsync(fd):
+        raise OSError(5, "injected EIO")
+
+    monkeypatch.setattr(rc.os, "fsync", fsync)
+    assert rc.main(["apply", "--config", str(cfg), "--state-dir", str(tmp_path / "state")]) == rc.EXIT_ERROR
+    assert cfg.read_text() == AKS_V3
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".config.toml.openhands-")]
+
+
+@pytest.mark.parametrize("apply, cause", [
+    ("error-after-write", "apply exit 1 after writing the managed block"),
+    ("not-durable", "its directory fsync failed (exit 4)"),
+], ids=["error-after-write", "replaced-not-durable"])
+def test_apply_failure_before_any_restart_rolls_back_without_restarting_containerd(tmp_path, apply, cause):
+    # containerd was never restarted on the candidate, so it is still running
+    # the pre-apply config: the live CRI proves the restored state; no restart.
+    result, calls, failed, config, _ = run_register(tmp_path, apply=apply)
+    assert result.returncode == 1 and config == AKS_V3
+    f = failed_fields(failed)
+    assert f["result"] == "recovered" and f["restore"] == "ok" and f["probe"] == "ok"
+    assert f["restart"] == "skipped:candidate-never-loaded"
+    assert cause in failed
+    assert not [c for c in calls if c.startswith("systemctl restart")]
+    assert any(c.startswith("crictl ") and "--timeout 15s info" in c for c in calls)
+
+
+def test_apply_failure_restarts_when_the_running_config_is_not_the_restored_state(tmp_path):
+    # An earlier unguarded block is loaded; apply migrates it and then fails.
+    # The live CRI still shows sysbox-runc, so a restart is required to load
+    # the restored base, and it is proved afterwards.
+    result, calls, failed, config, _ = run_register(tmp_path, config=OLD_BLOCK_V3, apply="error-after-write")
+    assert result.returncode == 1 and config == AKS_V3
+    f = failed_fields(failed)
+    assert f["result"] == "recovered" and f["restart"] == "ok" and f["probe"] == "ok"
+    assert calls.count("systemctl restart containerd") == 1
+
+
+def test_apply_failure_never_restarts_containerd_onto_unrestored_candidate_bytes(tmp_path):
+    result, calls, failed, config, _ = run_register(tmp_path, apply="error-after-write", remove="fail")
+    assert result.returncode == 2 and config == rc.plan(AKS_V3)
+    f = failed_fields(failed)
+    assert f["restore"] == "failed:remove-exit-1" and f["result"] == "unrecovered"
+    assert f["restart"] == "skipped:restore-failed-and-candidate-never-loaded"
+    assert not [c for c in calls if c.startswith("systemctl restart")]
+
+
+@pytest.mark.parametrize("kwargs, restart", [
+    ({"apply": "not-durable"}, "skipped:candidate-never-loaded"),
+    ({}, "ok"),
+], ids=["apply-not-durable", "never-registers"])
+def test_rollback_with_a_non_durable_restore_is_never_reported_as_recovered(tmp_path, kwargs, restart):
+    result, calls, failed, config, _ = run_register(tmp_path, remove="not-durable", **kwargs)
+    assert result.returncode == 2 and config == AKS_V3  # the restored bytes are live
+    f = failed_fields(failed)
+    assert f["restore"] == "ok-not-durable:dir-fsync-failed" and f["restart"] == restart
+    assert f["result"] == "recovered-not-durable" and f["probe"] == "ok"
+    assert f["expected_sha256"] == f["actual_sha256"]
+    assert "ROLLBACK NOT DURABLE" in result.stderr and "rollback complete" not in result.stdout
 
 
 def test_hung_restarts_are_bounded(tmp_path):
@@ -1729,11 +1805,15 @@ def test_guard_is_staged_installed_before_apply_and_part_of_health():
 # ---------------------------------------------------------------------------
 # CEL: evaluate the admission policies offline (cel-python).
 # ---------------------------------------------------------------------------
-def vap_failures(policy, *, obj=None, old=None, params=None, operation="CREATE"):
-    celpy = pytest.importorskip("celpy", reason="cel-python evaluates the admission policies offline")
+def vap_failures(policy, *, obj=None, old=None, params=None, operation="CREATE", sub_resource=""):
+    if os.environ.get("AKS_SYSBOX_EVAL_REQUIRE_CEL") == "1":  # CI: a missing evaluator is a failure, not a skip
+        import celpy
+    else:
+        celpy = pytest.importorskip("celpy", reason="cel-python evaluates the admission policies offline")
     env = celpy.Environment()
+    request = {"operation": operation, "subResource": sub_resource}  # the API server always sets both
     act = {"object": celpy.json_to_cel(obj), "oldObject": celpy.json_to_cel(old),
-           "params": celpy.json_to_cel(params), "request": celpy.json_to_cel({"operation": operation})}
+           "params": celpy.json_to_cel(params), "request": celpy.json_to_cel(request)}
     variables = {}
     for v in policy["spec"].get("variables", []):
         act["variables"] = celpy.celtypes.MapType(variables)
@@ -1758,7 +1838,59 @@ def bind_allowed(target, eval_nodes):
     policy = docs_of("installer.yaml")[("ValidatingAdmissionPolicy", "openhands-sysbox-eval-bind-gate")]
     binding = {"apiVersion": "v1", "kind": "Binding", "metadata": {"name": "runtime-x", "namespace": "openhands-runtimes"},
                "target": {"apiVersion": "v1", "kind": "Node", "name": target}}
-    return not [f for n in eval_nodes for f in vap_failures(policy, obj=binding, params=n)]
+    return not [f for n in eval_nodes for f in vap_failures(policy, obj=binding, params=n, sub_resource="binding")]
+
+
+def direct_pod(node_name=None, runtime_class="sysbox-runc", node_selector=None, namespace="openhands-runtimes"):
+    spec = {"containers": [{"name": "c", "image": "x"}]}
+    if runtime_class is not None:
+        spec["runtimeClassName"] = runtime_class
+    if node_name is not None:
+        spec["nodeName"] = node_name
+    if node_selector:
+        spec["nodeSelector"] = node_selector
+    return {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "runtime-y", "namespace": namespace},
+            "spec": spec}
+
+
+def create_failures(pod, eval_nodes):
+    policy = docs_of("installer.yaml")[("ValidatingAdmissionPolicy", "openhands-sysbox-eval-bind-gate")]
+    return [f for n in eval_nodes for f in vap_failures(policy, obj=pod, params=n)]
+
+
+def test_bind_gate_holds_direct_node_assignment_of_sysbox_pods_to_unverified_eval_nodes():
+    fresh = eval_node("eval-a", labeled=True, receipt=BOOT)
+    stale = eval_node("eval-b", boot="boot-after-reboot", labeled=True, receipt=BOOT)
+    unlabeled = eval_node("eval-c")
+    cordoned = eval_node("eval-e", labeled=True, receipt=BOOT, cordoned=True)
+    pool = [fresh, stale, unlabeled, cordoned]
+    assert not create_failures(direct_pod("eval-a"), pool)
+    for held in ("eval-b", "eval-c", "eval-e"):
+        failures = create_failures(direct_pod(held), pool)
+        assert failures, held
+        assert all("direct node assignment held" in f for f in failures)
+    # With no eval node there is no param at all: allowed (parameterNotFoundAction).
+    assert not create_failures(direct_pod("eval-b"), [])
+
+
+@pytest.mark.parametrize("pod", [
+    direct_pod("eval-b", runtime_class=None),
+    direct_pod("eval-b", runtime_class="runc"),
+    direct_pod("eval-b", runtime_class="kata"),
+    direct_pod("aks-platform-0"),
+    direct_pod(None, node_selector={"kubernetes.io/hostname": "eval-b"}),
+    direct_pod(None),
+], ids=["no-runtime-class", "runc", "other-runtime-class", "other-pool-node", "hostname-selector", "unassigned"])
+def test_bind_gate_direct_assignment_leaves_other_runtimes_nodes_and_scheduled_pods_alone(pod):
+    stale = eval_node("eval-b", boot="boot-after-reboot", labeled=True, receipt=BOOT)
+    assert not create_failures(pod, [stale])
+
+
+def test_bind_gate_hostname_selector_pod_is_still_held_at_bind_time():
+    # The conventional path: admitted at create, then the scheduler's bind is checked.
+    stale = eval_node("eval-b", boot="boot-after-reboot", labeled=True, receipt=BOOT)
+    assert not create_failures(direct_pod(None, node_selector={"kubernetes.io/hostname": "eval-b"}), [stale])
+    assert not bind_allowed("eval-b", [stale])
 
 
 def test_bind_gate_holds_binds_to_stale_or_unverified_eval_nodes():
@@ -1785,7 +1917,7 @@ def test_bind_gate_scope_is_the_sandbox_namespace_and_the_binding_subresource():
     binding = docs[("ValidatingAdmissionPolicyBinding", "openhands-sysbox-eval-bind-gate")]["spec"]
     assert policy["paramKind"] == {"apiVersion": "v1", "kind": "Node"} and policy["failurePolicy"] == "Fail"
     assert policy["matchConstraints"]["resourceRules"] == [
-        {"apiGroups": [""], "apiVersions": ["v1"], "operations": ["CREATE"], "resources": ["pods/binding"]}]
+        {"apiGroups": [""], "apiVersions": ["v1"], "operations": ["CREATE"], "resources": ["pods", "pods/binding"]}]
     assert policy["matchConstraints"]["namespaceSelector"] == {"matchExpressions": [
         {"key": "kubernetes.io/metadata.name", "operator": "In", "values": ["openhands-runtimes"]}]}
     assert binding["paramRef"] == {"selector": {"matchLabels": {"openhands.dev/sysbox-eval": "true"}},
@@ -1816,12 +1948,20 @@ open(os.path.join(d, "calls.log"), "a").write(f"{ns} " + " ".join(args) + "\n")
 fail = os.environ.get("FAKE_FAIL", "")
 if args[:2] == ["get", "pods"] and ns == "openhands-runtimes":
     if fail == "demand": print("pods is forbidden", file=sys.stderr); sys.exit(1)
-    print(json.dumps({"items": load("sandbox.json")})); sys.exit(0)
+    items = load("sandbox.json")
+    n = int(open(os.path.join(d, "demand-lists")).read()) if os.path.exists(os.path.join(d, "demand-lists")) else 0
+    open(os.path.join(d, "demand-lists"), "w").write(str(n + 1))
+    late = os.environ.get("FAKE_NEW_POD_AFTER")  # a new sandbox pod (new UID) appears after this many lists
+    if late and n >= int(late):
+        items = items + [json.loads(os.environ["FAKE_NEW_POD"])]
+    print(json.dumps({"items": items})); sys.exit(0)
 if args[:2] == ["get", "daemonset"]:
     if fail == "ds": print('daemonsets.apps "sysbox-aks-eval" not found', file=sys.stderr); sys.exit(1)
     print(json.dumps(load("ds.json"))); sys.exit(0)
 if args[:2] == ["get", "pods"] and ns == "openhands-sysbox-capacity":
     if fail == "list": print("garbage{"); sys.exit(0)
+    if fail == "vanish" and "-l" in args:  # each reservation is gone by the next pass (TTL, eviction)
+        save("res.json", {})
     items = list(load("res.json").values())
     if "-l" in args:  # label selector key=value, as the API applies it
         key, value = args[args.index("-l") + 1].split("=", 1)
@@ -1855,18 +1995,42 @@ if args[0] == "create":
     # Stored as the API server admits it (the tolerations observed live).
     pod["spec"]["tolerations"] = pod["spec"]["tolerations"] + json.loads(os.environ["FAKE_AUTO_TOLERATIONS"])
     pod["metadata"]["creationTimestamp"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    pod["metadata"]["uid"] = "%08x-0000-4000-8000-%012x" % (len(open(os.path.join(d, "calls.log")).read()), int(time.time()))
     pod["status"] = {"phase": "Pending"}
     res[name] = pod; save("res.json", res)
     print(f"pod/{name}"); sys.exit(0)
-if args[:2] == ["delete", "pod"]:
+if args[:2] == ["delete", "--raw"]:
     if fail == "delete": print("pods is forbidden", file=sys.stderr); sys.exit(1)
-    res = load("res.json"); res.pop(args[2], None); save("res.json", res); sys.exit(0)
+    parts = args[2].split("/")  # /api/v1/namespaces/<ns>/pods/<name>
+    assert parts[:4] == ["", "api", "v1", "namespaces"] and parts[5] == "pods" and len(parts) == 7, args[2]
+    assert args[3:] == ["-f", "-"], args
+    want = json.loads(stdin)["preconditions"]["uid"]
+    res = load("res.json")
+    pod = res.get(parts[6])
+    if fail == "delete-swaps" and pod is not None:  # replaced by another object after our read
+        pod["metadata"]["uid"] = "99999999-0000-4000-8000-000000000000"; save("res.json", res)
+    if pod is None:
+        print(f'Error from server (NotFound): pods "{parts[6]}" not found', file=sys.stderr); sys.exit(1)
+    if pod["metadata"].get("uid") != want:
+        print(f'Error from server (Conflict): Operation cannot be fulfilled on pods "{parts[6]}": '
+              f'Precondition failed: UID in precondition: {want}, UID in object meta: {pod["metadata"].get("uid")}',
+              file=sys.stderr); sys.exit(1)
+    res.pop(parts[6]); save("res.json", res); print(json.dumps(pod)); sys.exit(0)
 print("unexpected: " + " ".join(args), file=sys.stderr); sys.exit(2)
 '''
 
 
-def sandbox_pod(name="runtime-a", *, runtime="sysbox-runc", node=None, reason="Unschedulable", deleting=False):
-    pod = {"metadata": {"name": name}, "spec": {"runtimeClassName": runtime} if runtime else {},
+def iso_ago(seconds):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(time.time() - seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def sandbox_pod(name="runtime-a", *, runtime="sysbox-runc", node=None, reason="Unschedulable", deleting=False,
+                age=60, uid=None):
+    meta = {"name": name, "uid": uid or f"5a5a5a5a-0000-4000-8000-{abs(hash(name)) % 10**12:012d}"}
+    if age is not None:
+        meta["creationTimestamp"] = iso_ago(age)
+    pod = {"metadata": meta, "spec": {"runtimeClassName": runtime} if runtime else {},
            "status": {"phase": "Pending",
                       "conditions": [{"type": "PodScheduled", "status": "False", "reason": reason}]}}
     if node:
@@ -1890,16 +2054,20 @@ DEDICATED_TOLERATION = {"key": DEDICATED_TAINT, "operator": "Equal", "value": "t
 
 def managed_spec(pool="sbxeval", image="mcr.microsoft.com/oss/kubernetes/pause:3.6"):
     return {"nodeSelector": {"openhands.dev/sysbox-eval": "true", "kubernetes.azure.com/agentpool": pool},
-            "tolerations": [DEDICATED_TOLERATION, *AUTO_TOLERATIONS],
+            "tolerations": [DEDICATED_TOLERATION, *AUTO_TOLERATIONS], "automountServiceAccountToken": False,
             "containers": [{"name": "pause", "image": image}], "nodeName": "aks-sbxeval-0"}
 
 
+RESERVATION_LABELS = {"openhands.dev/sysbox-capacity-reservation": "true",
+                      "app.kubernetes.io/name": "sysbox-capacity-reservation"}
+
+
 def reservation(name="sysbox-capacity-bootstrap", *, age=30, phase="Pending", deleting=False, spec=None,
-                labelled=True):
-    from datetime import datetime, timezone
-    created = datetime.fromtimestamp(time.time() - age, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    pod = {"metadata": {"name": name, "creationTimestamp": created,
-                        "labels": {"openhands.dev/sysbox-capacity-reservation": "true"} if labelled else {"app": "x"}},
+                labelled=True, labels=None, uid="11111111-2222-4333-8444-555555555555"):
+    created = iso_ago(age)
+    if labels is None:
+        labels = dict(RESERVATION_LABELS) if labelled else {"app": "x"}
+    pod = {"metadata": {"name": name, "creationTimestamp": created, "uid": uid, "labels": labels},
            "spec": managed_spec() if spec is None else spec, "status": {"phase": phase}}
     if deleting:
         pod["metadata"]["deletionTimestamp"] = created
@@ -2194,8 +2362,12 @@ def test_bootstrap_restart_with_its_live_reservation_resumes_and_cleans_up(tmp_p
 
 @pytest.mark.parametrize("existing, why", [
     (reservation(labelled=False), "unlabelled"),
-    (reservation(spec=managed_spec(pool="otherpool")), "other-pool"),
+    (reservation(labels={"openhands.dev/sysbox-capacity-reservation": "true"}), "no-app-label"),
     (reservation(spec=managed_spec(image="docker.io/library/busybox")), "other-image"),
+    (reservation(spec={**managed_spec(), "automountServiceAccountToken": True}), "token-mounted"),
+    (reservation(spec={**managed_spec(), "volumes": [{"name": "v", "emptyDir": {}}]}), "volumes"),
+    (dict(reservation(), metadata={**reservation()["metadata"],
+                                   "ownerReferences": [{"kind": "ReplicaSet", "name": "x", "uid": "u"}]}), "owned"),
     (reservation(spec={**managed_spec(), "runtimeClassName": "sysbox-runc"}), "sysbox"),
     (reservation(spec={**managed_spec(), "tolerations": [DEDICATED_TOLERATION, {"operator": "Exists"}]}),
      "blanket-toleration"),
@@ -2204,9 +2376,117 @@ def test_bootstrap_start_refuses_a_foreign_pod_at_its_name_and_leaves_it(tmp_pat
     result, calls, res, healthy = run_bootstrap(tmp_path, sandbox=[sandbox_pod()], res=[existing],
                                                 ds=daemonset(desired=1, ready=1))
     assert result.returncode == 1 and not healthy
-    assert "exists but is not this bootstrap's managed reservation" in result.stderr
+    assert "exists but is not a reservation this bootstrap created" in result.stderr
     assert res == {"sysbox-capacity-bootstrap": existing}  # neither adopted nor deleted
     assert not [c for c in calls if " create " in f" {c} " or " delete " in f" {c} "]
+
+
+OLD_SHAPES = {
+    "other-pool": managed_spec(pool="otherpool"),
+    "newer-pause": managed_spec(image="mcr.microsoft.com/oss/kubernetes/pause:3.9"),
+    "extra-selector": {**managed_spec(), "nodeSelector": {**managed_spec()["nodeSelector"], "x": "y"}},
+}
+
+
+@pytest.mark.parametrize("shape", list(OLD_SHAPES))
+def test_bootstrap_start_replaces_its_own_old_shape_reservation_by_uid(tmp_path, shape):
+    old = reservation(spec=OLD_SHAPES[shape], uid="0ddba11-0000-4000-8000-00000000000a".replace("0ddba11", "0ddba110"))
+    result, calls, res, healthy = run_bootstrap(tmp_path, sandbox=[sandbox_pod()], res=[old])
+    assert result.returncode == 0 and healthy, result.stderr
+    assert "old-shape reservation from an earlier configuration; replacing" in result.stdout
+    deletes = [c for c in calls if " delete " in f" {c} "]
+    assert deletes == ["None delete --raw /api/v1/namespaces/openhands-sysbox-capacity/pods/sysbox-capacity-bootstrap -f -"]
+    assert "reservation admission ok (server dry run)" in result.stdout  # the new shape is checked first
+    # Replaced by the current managed shape, a different object.
+    new = res["sysbox-capacity-bootstrap"]
+    assert new["metadata"]["uid"] != old["metadata"]["uid"]
+    assert new["spec"]["nodeSelector"] == managed_spec()["nodeSelector"]
+    assert_sandbox_pods_only_read(calls)
+
+
+def test_bootstrap_loop_replaces_an_old_shape_reservation_that_appears_later(tmp_path):
+    # A concurrent older replica creates its own shape after our start-up check.
+    old = reservation(spec=OLD_SHAPES["other-pool"], uid="0ddba110-0000-4000-8000-00000000000b")
+    result, calls, res, healthy = run_bootstrap(tmp_path, sandbox=[sandbox_pod()], FAKE_FAIL="race",
+                                                FAKE_RACE_POD=json.dumps(old), iterations=2)
+    assert "NAME COLLISION" in result.stderr  # the create itself never adopts it
+    assert "old-shape reservation from an earlier configuration; replacing" in result.stdout
+    assert res == {}  # deleted by UID; the next pass may create the current shape
+
+
+def test_bootstrap_delete_is_refused_when_the_name_now_holds_another_object(tmp_path):
+    result, calls, res, healthy = run_bootstrap(tmp_path, sandbox=[], res=[reservation()], FAKE_FAIL="delete-swaps")
+    assert not healthy and "Precondition failed: UID in precondition" in result.stderr
+    assert list(res) == ["sysbox-capacity-bootstrap"]  # the replacement survives
+
+
+def test_bootstrap_never_deletes_without_the_uid_it_read(tmp_path):
+    pod = reservation()
+    del pod["metadata"]["uid"]
+    result, calls, res, healthy = run_bootstrap(tmp_path, sandbox=[], res=[pod])
+    assert not healthy and "no valid UID was read; left unchanged" in result.stderr
+    assert list(res) == ["sysbox-capacity-bootstrap"]
+    assert not [c for c in calls if " delete " in f" {c} "]
+
+
+def test_bootstrap_leaves_a_foreign_labelled_pod_under_another_name(tmp_path):
+    foreign = reservation("someone-elses", spec=managed_spec(image="docker.io/library/busybox"))
+    result, calls, res, healthy = run_bootstrap(tmp_path, sandbox=[sandbox_pod()], res=[foreign])
+    assert not healthy and "NAME COLLISION: openhands-sysbox-capacity/someone-elses" in result.stderr
+    assert res == {"someone-elses": foreign}
+    assert not [c for c in calls if " delete " in f" {c} "]
+
+
+@pytest.mark.parametrize("pod, why", [
+    (sandbox_pod(age=1801), "older-than-bound"),
+    (sandbox_pod(age=None), "no-creation-time"),
+    (sandbox_pod(uid="", age=60), "no-uid"),
+], ids=lambda v: v if isinstance(v, str) else "")
+def test_bootstrap_ignores_stale_or_unidentifiable_demand(tmp_path, pod, why):
+    if why == "no-uid":
+        pod["metadata"].pop("uid")
+    result, calls, res, healthy = run_bootstrap(tmp_path, sandbox=[pod])
+    assert result.returncode == 0 and healthy and res == {}
+    assert "demand=0 stale=1" in result.stdout
+    assert not [c for c in calls if " create " in f" {c} " and "--dry-run" not in c]
+
+
+def test_bootstrap_stale_only_demand_releases_a_live_reservation(tmp_path):
+    result, _, res, healthy = run_bootstrap(tmp_path, sandbox=[sandbox_pod(age=5000)], res=[reservation()])
+    assert healthy and res == {} and "no pending Sysbox demand within 1800s" in result.stdout
+
+
+def test_bootstrap_bounds_reservations_per_pending_pod(tmp_path):
+    # The reservation vanishes before every pass (TTL, eviction, failed scale-up)
+    # and the same pod stays Unschedulable: at most 2 reservations, then none.
+    result, calls, res, healthy = run_bootstrap(tmp_path, sandbox=[sandbox_pod()], FAKE_FAIL="vanish", iterations=6)
+    creates = [c for c in calls if " create " in f" {c} " and "--dry-run" not in c]
+    assert len(creates) == 2, result.stdout
+    assert "not seeding: every pending Sysbox pod already had 2 reservation(s)" in result.stdout
+    assert "exhausted=1" in result.stdout and healthy
+    assert_sandbox_pods_only_read(calls)
+
+
+def test_bootstrap_a_new_pending_pod_gets_its_own_reservations(tmp_path):
+    # Legitimate retries are not lost: a new sandbox pod (new UID) is seeded again.
+    late = sandbox_pod("runtime-b", uid="bbbbbbbb-0000-4000-8000-000000000002")
+    result, calls, res, healthy = run_bootstrap(tmp_path, sandbox=[sandbox_pod()], FAKE_FAIL="vanish", iterations=7,
+                                                FAKE_NEW_POD_AFTER="4", FAKE_NEW_POD=json.dumps(late))
+    creates = [c for c in calls if " create " in f" {c} " and "--dry-run" not in c]
+    # 2 while only runtime-a is pending, 2 more once runtime-b is, then none.
+    assert len(creates) == 4, result.stdout
+    assert result.stdout.rstrip().splitlines()[-2].startswith("not seeding")
+    assert healthy
+
+
+@pytest.mark.parametrize("env, msg", [
+    ({"BOOTSTRAP_DEMAND_MAX_AGE_SECONDS": "5"}, "BOOTSTRAP_DEMAND_MAX_AGE_SECONDS must be 10-999999"),
+    ({"BOOTSTRAP_MAX_SEEDS_PER_POD": "0"}, "BOOTSTRAP_MAX_SEEDS_PER_POD must be 1-9"),
+    ({"BOOTSTRAP_MAX_SEEDS_PER_POD": "x"}, "BOOTSTRAP_MAX_SEEDS_PER_POD must be 1-9"),
+])
+def test_bootstrap_refuses_unsafe_demand_bounds(tmp_path, env, msg):
+    result, calls, _, _ = run_bootstrap(tmp_path, sandbox=[sandbox_pod()], **env)
+    assert result.returncode == 1 and msg in result.stderr and calls == []
 
 
 def test_bootstrap_create_race_with_a_foreign_pod_is_a_collision_not_success(tmp_path):

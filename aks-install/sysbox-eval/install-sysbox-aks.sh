@@ -16,9 +16,13 @@
 #             block, checks the restored bytes against the expected sha256,
 #             restarts containerd and probes live CRI and service health, all
 #             within bounds. FAILED records each stage (restore, restart, probe)
-#             and says result=recovered only if all three passed; otherwise
-#             result=unrecovered. Either way later runs do nothing until the
-#             node is replaced
+#             and says result=recovered only if all three passed;
+#             result=recovered-not-durable if the restored bytes are live but
+#             their directory fsync failed; otherwise result=unrecovered. If
+#             apply failed before any restart, containerd never loaded the
+#             candidate and is proved through the live CRI instead of
+#             restarted. Either way later runs do nothing until the node is
+#             replaced
 #   verified  /run/openhands-sysbox-aks/verified exists; the node-gate container
 #             also needs kubelet to report the handler before opening the gate
 #
@@ -195,6 +199,13 @@ restored_healthy() {
   systemctl is-active --quiet containerd && systemctl is-active --quiet kubelet \
     && cri_info | python3 -I "$STAGE/reconcile_containerd.py" verify-cri-restored >/dev/null
 }
+# Rollback before any restart: give the running containerd a short bound to
+# answer the CRI probe for the pre-apply state.
+wait_restored_briefly() {
+  local deadline=$((SECONDS + UNCHANGED_PROBE_SECONDS))
+  while [ "$SECONDS" -lt "$deadline" ]; do restored_healthy && return 0; sleep "$POLL_SECONDS"; done
+  return 1
+}
 wait_restored() {
   local deadline=$((SECONDS + ROLLBACK_PROBE_TIMEOUT_SECONDS))
   while [ "$SECONDS" -lt "$deadline" ]; do restored_healthy && return 0; sleep "$POLL_SECONDS"; done
@@ -212,8 +223,13 @@ write_failed() {  # cause result restore restart probe actual
 
 # Roll back after a failed registration. Each stage is checked and recorded
 # separately, and "recovered" is written only when all of them pass.
+# $2 = loaded (default): containerd was restarted after apply and may have
+# loaded the candidate. not-loaded: apply failed before any restart, so the
+# running containerd still has the pre-apply config; it is then proved healthy
+# through the live CRI instead of restarted, and is never restarted while the
+# candidate bytes are still on disk.
 rollback() {
-  local cause="$1" restore=ok restart=ok probe=ok before actual result rc
+  local cause="$1" loaded="${2:-loaded}" restore=ok restart=ok probe=ok before actual result rc restart_ok
   log "$cause; rolling back"
   # Only touch bytes this helper can account for: its own candidate, or the
   # already-restored base. Anything else (a concurrent edit, an unreadable
@@ -221,26 +237,56 @@ rollback() {
   before="$(config_sha)"
   if [ "$before" = "$CANDIDATE_SHA256" ]; then
     set +e; "${RECONCILE[@]}" remove; rc=$?; set -e
-    case "$rc" in 0|10) ;; *) restore="failed:remove-exit-$rc";; esac
+    case "$rc" in
+      0|10) ;;
+      4) restore="ok-not-durable:dir-fsync-failed" ;;  # restored bytes live; durability not certified
+      *) restore="failed:remove-exit-$rc" ;;
+    esac
   elif [ "$before" = unreadable ]; then
     restore="failed:config-unreadable"
   elif [ "$before" != "$EXPECTED_RESTORED_SHA256" ]; then
     restore="failed:unknown-config-bytes-left-in-place"
   fi
   actual="$(config_sha)"
-  if [ "$restore" = ok ] && [ "$actual" != "$EXPECTED_RESTORED_SHA256" ]; then
-    if [ "$actual" = unreadable ]; then restore="failed:config-unreadable"; else restore="failed:config-sha256-mismatch"; fi
+  case "$restore" in
+    ok|ok-not-durable:*)
+      if [ "$actual" != "$EXPECTED_RESTORED_SHA256" ]; then
+        if [ "$actual" = unreadable ]; then restore="failed:config-unreadable"; else restore="failed:config-sha256-mismatch"; fi
+      fi ;;
+  esac
+  if [ "$loaded" = not-loaded ] && [ "$restore" != ok ] && [ "${restore#ok-not-durable:}" = "$restore" ]; then
+    # The candidate (or unknown bytes) may still be on disk: restarting now
+    # would load exactly what is being rolled back. Leave containerd running
+    # its pre-apply config and only report its state.
+    restart="skipped:restore-failed-and-candidate-never-loaded"
+    restored_healthy || probe="failed:not-healthy"
+  elif [ "$loaded" = not-loaded ] && wait_restored_briefly; then
+    # containerd never loaded the candidate and the live CRI already proves
+    # the pre-apply state (runc ready, no sysbox-runc): no restart needed.
+    restart="skipped:candidate-never-loaded"
+  else
+    # Recovery is attempted whatever the restore outcome, within bounds. A
+    # partial or failed restart can leave the unit failed or start-limited.
+    systemctl reset-failed containerd >/dev/null 2>&1 || true
+    timeout "$RESTART_TIMEOUT_SECONDS" systemctl restart containerd || restart="failed:restart"
+    wait_restored || probe="failed:not-healthy-within-${ROLLBACK_PROBE_TIMEOUT_SECONDS}s"
   fi
-  # Recovery is attempted whatever the restore outcome, within bounds. A
-  # partial or failed restart can leave the unit failed or start-limited.
-  systemctl reset-failed containerd >/dev/null 2>&1 || true
-  timeout "$RESTART_TIMEOUT_SECONDS" systemctl restart containerd || restart="failed:restart"
-  wait_restored || probe="failed:not-healthy-within-${ROLLBACK_PROBE_TIMEOUT_SECONDS}s"
-  if [ "$restore" = ok ] && [ "$restart" = ok ] && [ "$probe" = ok ]; then result=recovered; else result=unrecovered; fi
+  case "$restart" in ok|skipped:candidate-never-loaded) restart_ok=1 ;; *) restart_ok= ;; esac
+  if [ "$restore" = ok ] && [ -n "$restart_ok" ] && [ "$probe" = ok ]; then
+    result=recovered
+  elif [ "${restore#ok-not-durable:}" != "$restore" ] && [ -n "$restart_ok" ] && [ "$probe" = ok ]; then
+    result=recovered-not-durable
+  else
+    result=unrecovered
+  fi
   write_failed "$cause" "$result" "$restore" "$restart" "$probe" "$actual"
   if [ "$result" = recovered ]; then
     log "rollback complete: block removed, bytes verified, containerd healthy without sysbox-runc"
     exit 1
+  fi
+  if [ "$result" = recovered-not-durable ]; then
+    echo "ROLLBACK NOT DURABLE: restored bytes are live and containerd is healthy without sysbox-runc, but the directory fsync failed; replace this node" >&2
+    exit 2
   fi
   echo "ROLLBACK INCOMPLETE: restore=$restore restart=$restart probe=$probe; replace this node" >&2
   exit 2
@@ -276,7 +322,11 @@ if [ "$post_apply_sha" != "$CANDIDATE_SHA256" ]; then
   echo "APPLY UNACCOUNTED: $CONFIG is neither the original nor the candidate; not modified further; replace this node" >&2
   exit 2
 fi
-[ "$rc" -eq 0 ] || [ "$rc" -eq 10 ] || rollback "apply exit $rc after writing the managed block"
+# containerd has not been restarted since apply, so it has not loaded these bytes.
+if [ "$rc" -eq 4 ]; then
+  rollback "apply replaced $CONFIG but its directory fsync failed (exit 4); the candidate was live but not certified durable" not-loaded
+fi
+[ "$rc" -eq 0 ] || [ "$rc" -eq 10 ] || rollback "apply exit $rc after writing the managed block" not-loaded
 # rc 10: the bytes changed, so containerd must load them now. rc 0: the bytes
 # were already in place; a running containerd may simply answer the CRI probe
 # slowly or transiently, so re-probe for a short fixed bound before paying for

@@ -34,7 +34,7 @@ here.
 | `reconcile_containerd.py` | One managed TOML block under `io.containerd.cri.v1.runtime`, appended without changing the declared `version` (2 or 3) or other tables. It mirrors runc's `SystemdCgroup`, validates the result, and replaces the file atomically. It can remove its own block exactly | host root |
 | `node-gate.sh gate` (registrar) | Sets the readiness label `node-restriction.kubernetes.io/openhands-sysbox-runtime=verified` together with a **bootID receipt** annotation, in one PATCH. It does so only while all of these hold: the host evidence is from this boot and fresh, `Node.status.runtimeHandlers` lists `sysbox-runc` with `userNamespaces: true`, the node is not cordoned, and this pass renewed the node's heartbeat Lease. Otherwise it removes both. It reports Ready only from a fresh read of the node, so a rejected or ineffective PATCH never yields Ready | `get`/`patch` nodes; Leases in its namespace. The policies allow only that label (value `verified`) and that receipt on its own node, require the receipt to equal the node's current bootID and the node to be schedulable, and allow writes only to its own node's Lease |
 | `sysbox-runc-guard.sh` → `/usr/local/sbin/openhands-sysbox-runc-guard` | containerd's `BinaryName` for `sysbox-runc`. Refuses `create`/`run`/`restore`/`start` (and anything it cannot classify) before `/usr/bin/sysbox-runc` runs, unless `/run/openhands-sysbox-aks/verified` is root-owned, not group/other writable, names the current boot, and has exactly one `checked` epoch at most 90s old and at most 5s ahead (the registrar's bound; the installer rewrites it every 30s). A missing, malformed or expired `checked` counts as unverified. Passes `features`, `--version`, `state`, `delete`, `kill` and other existing-container operations through, so registration and cleanup never deadlock | host root; installed by the installer, never by the API |
-| `openhands-sysbox-eval-bind-gate` (policy) | Denies a `pods/binding` in `openhands-runtimes` to an eval node unless that Node, as the API server reads it, has the readiness label, a receipt equal to its current bootID, and is schedulable. Other namespaces and other pools are not evaluated against eval nodes | grants nothing; a `ValidatingAdmissionPolicy` with each eval Node as a param |
+| `openhands-sysbox-eval-bind-gate` (policy) | Denies a `pods/binding` in `openhands-runtimes` to an eval node unless that Node, as the API server reads it, has the readiness label, a receipt equal to its current bootID, and is schedulable. The same check applies to a pod CREATE there that sets `spec.nodeName` directly with `runtimeClassName: sysbox-runc` (direct assignment skips the scheduler and pods/binding). Pods of other runtime classes, pods placed by the scheduler (including a `kubernetes.io/hostname` nodeSelector, checked at bind), other namespaces and other pools are not evaluated against eval nodes | grants nothing; a `ValidatingAdmissionPolicy` with each eval Node as a param |
 | `bootstrap-capacity.yaml` (**opt-in**) | Zero-node seed: one runc pause pod that selects the pool's durable labels, only while Sysbox demand is pending and no eval node exists (see "Scale from zero") | `list` pods in `openhands-runtimes`; `get` the installer DaemonSet; `list`/`create`/`delete` pods in `openhands-sysbox-capacity` only. No Node access |
 | `node-gate.sh expire` (expiry, Deployment) | Runs **off** the eval nodes. Every 5s it removes the label and receipt from any eval node whose receipt is missing, differs from the node's bootID, or whose heartbeat Lease is missing, from another boot, or expired | `get`/`list`/`patch` nodes, read Leases. The policy allows only *removing* the label and receipt, on eval nodes |
 
@@ -171,14 +171,16 @@ guard alone does not prevent an early bind.
 
 | Outcome | Layer | When it applies | How to see it |
 | --- | --- | --- | --- |
-| **Binding held** | `openhands-sysbox-eval-bind-gate` (API server) | The Node already reports the new bootID (or lacks the label or receipt, or is cordoned). The scheduler's bind is denied and the pod stays Pending, unbound | Pod `spec.nodeName` empty; scheduler event `FailedScheduling`/`Binding rejected` with `binding held: Sysbox eval node <n> is not verified for its current boot` |
+| **Binding held** | `openhands-sysbox-eval-bind-gate` (API server) | The Node already reports the new bootID (or lacks the label or receipt, or is cordoned). The scheduler's bind is denied and the pod stays Pending, unbound | Pod `spec.nodeName` empty; scheduler event `FailedScheduling`/`Binding rejected` with `binding held: Sysbox eval node <n> is not verified for its current boot`. A pod created with `spec.nodeName` already set is refused at create instead (`direct node assignment held: ...`) and never exists |
 | **Start blocked** | runtime guard (node) | The pod was bound before the API server saw the new bootID, or the receipt was deleted (drift, installer restart), or its `checked` epoch went stale because the installer stopped refreshing it (hung, killed or SIGSTOPped) for more than 90s. Every `create`/`start` fails until the installer re-verifies this boot | `FailedCreatePodSandBox` / `CreateContainerError` containing `openhands-sysbox-runc-guard: refusing 'create'`; kubelet retries with backoff and the pod starts after verification |
 | **Residual CNI failure** | none | A pod already bound reaches kubelet before Azure CNI is ready. CNI setup runs before the runtime is called, so the guard never sees it | `FailedCreatePodSandBox` naming the CNI/IPAM plugin, not the guard; kubelet retries |
 
 Both new layers fail closed. The bind gate uses `failurePolicy: Fail`, so an
 API-server evaluation error also holds binds in `openhands-runtimes` to any
 node, not only eval nodes, until it clears. With the pool at zero there is no
-param, and binds are allowed (`parameterNotFoundAction: Allow`).
+param, and binds are allowed (`parameterNotFoundAction: Allow`). The policy
+now also matches pod CREATE in `openhands-runtimes`, so the same evaluation
+error would also refuse new sandbox pods there until it clears.
 
 **Guard install and migration.** The installer checks that the directory
 chain `/usr/local/sbin` (and `/run/openhands-sysbox-aks` for the receipt) is
@@ -247,9 +249,12 @@ validatingadmissionpolicy/openhands-sysbox-eval-bind-gate`.
   not only the exit code:
   - an error with the original bytes still in place is a plain refusal (no
     write; the pod retries)
-  - an error with exactly the candidate bytes (for example a failed directory
-    fsync after the atomic replace) is a proved partial application, and it is
-    rolled back
+  - an error with exactly the candidate bytes is a proved partial
+    application, and it is rolled back. `reconcile_containerd.py` reports a
+    directory fsync failure after the atomic replace as its own exit code (4:
+    replaced and live, not certified durable), and the cause in `FAILED` says
+    so; any other error after the write keeps exit 1. containerd has not
+    been restarted at this point, so it never loaded the candidate
   - any other bytes (a concurrent edit or corruption) are left in place.
     `FAILED` is written and containerd is not restarted.
 
@@ -259,13 +264,24 @@ validatingadmissionpolicy/openhands-sysbox-eval-bind-gate`.
      overwritten. Afterwards the file's sha256 must equal the expected one.
      Restart and probe are still attempted, within bounds.
   2. **restart:** `reset-failed` (a partial restart can leave the unit failed
-     or start-limited), then a bounded `systemctl restart containerd`
+     or start-limited), then a bounded `systemctl restart containerd`. When
+     apply failed before any restart (containerd never loaded the
+     candidate), the restart is skipped if the live CRI already proves the
+     restored state within `UNCHANGED_PROBE_SECONDS` (`restart=skipped:candidate-never-loaded`);
+     if it does not (for example an earlier block is still loaded), the
+     restart runs as usual. If the restore itself failed in that case,
+     containerd is not restarted at all, so it cannot load the candidate
+     bytes still on disk (`restart=skipped:restore-failed-and-candidate-never-loaded`)
   3. **probe:** within `ROLLBACK_PROBE_TIMEOUT_SECONDS` (120), containerd and
      kubelet are active, and the live CRI reports `RuntimeReady` and
      `NetworkReady`, has runc and no longer has `sysbox-runc`
 
   `FAILED` records `cause`, each stage's outcome, and the expected and actual
   sha256. It says `result=recovered` (exit 1) only if all three stages passed.
+  If the restored bytes are correct and live but the directory fsync after
+  `remove` failed, it says `restore=ok-not-durable:dir-fsync-failed` and
+  `result=recovered-not-durable` (exit 2, `ROLLBACK NOT DURABLE`): the node
+  is healthy now, but a crash could bring back the candidate, so replace it.
   Otherwise it says `result=unrecovered` (exit 2, `ROLLBACK INCOMPLETE` in the
   log), and the node should be replaced. Either way later runs refuse, so a
   node cannot restart in a loop. Sysbox binaries and units remain but are
@@ -490,9 +506,18 @@ worker.
 an eval node), every 10s:
 
 - **Demand:** sandbox pods in `openhands-runtimes` that have
-  `runtimeClassName: sysbox-runc`, no node, no deletion timestamp, and
-  `PodScheduled=False/Unschedulable`. Read only; sandbox pods are never
-  changed or adopted.
+  `runtimeClassName: sysbox-runc`, no node, no deletion timestamp,
+  `PodScheduled=False/Unschedulable`, and were created within
+  `BOOTSTRAP_DEMAND_MAX_AGE_SECONDS` (default 1800). Older pods, or pods
+  without a UID or creation time, are counted as `stale` and never cause a
+  reservation. Read only; sandbox pods are never changed or adopted.
+- **Per-pod bound:** each pending pod (by UID) can cause at most
+  `BOOTSTRAP_MAX_SEEDS_PER_POD` (default 2) reservations: one retry after a
+  TTL expiry or a scale-down. A pod that the pool can never fit therefore
+  cannot cycle the pool from zero forever; the log says `not seeding: ...`
+  and `exhausted=<n>`. A new sandbox pod (a new UID) gets its own budget. The
+  count is in memory, so a bootstrap restart resets it; the age bound still
+  applies.
 - **Pool state, without Node access:** the installer DaemonSet's
   `desiredNumberScheduled` (0 means no eval node exists at all, verified or
   not) and `numberReady` (at least 1 means a node is verified and labelled).
@@ -507,8 +532,12 @@ an eval node), every 10s:
 - **Delete** it when a node is verified (`numberReady ≥ 1`; the autoscaler
   takes over from the seeded pool), when demand is gone, after
   `BOOTSTRAP_TTL_SECONDS` (default 900; an abandoned or stuck scale-up), or
-  when it has failed. Labelled pods under other names are removed. A
-  reservation being deleted is not replaced in the same pass.
+  when it has failed. Labelled pods under other names are removed only if
+  they carry the reservation fingerprint (below). A reservation being deleted
+  is not replaced in the same pass. Every delete is a DELETE with a UID
+  precondition for the object that was read (`kubectl delete --raw ... -f -`),
+  so a pod that replaced it under the same name is never deleted (HTTP 409,
+  logged, pass unhealthy). Nothing is deleted without a UID.
 
 **Start-up and restarts:**
 
@@ -519,11 +548,21 @@ an eval node), every 10s:
 - **Its own reservation exists** (a restart while it was live): it is
   recognised by its label and exact managed shape, including the tolerations
   Kubernetes adds itself. The loop then resumes and cleans it up normally.
-- **Any other pod holds the name** (unlabelled, another pool or image,
-  another runtime, extra tolerations): the bootstrap refuses and exits,
-  leaving the pod unchanged. A create that races with such a pod is
-  reported as `NAME COLLISION` and the pass is unhealthy. Resolve it by
-  hand.
+- **An old-shape reservation of its own holds the name** (created with
+  another pool, another pause image or another selector, for example before
+  a configuration change): it is deleted by UID, the bootstrap waits up to
+  30s for the name to be free, then runs the server dry run as on a fresh
+  start. In the loop, the same pod is deleted by UID and replaced on a later
+  pass. "Its own" means the fingerprint every reservation has carried: the
+  reservation label and `app.kubernetes.io/name=sysbox-capacity-reservation`,
+  no owner references, no runtime class, `automountServiceAccountToken: false`,
+  no volumes, the eval-label selector, one container named `pause` running a
+  `pause` image, and only the dedicated and Kubernetes-added tolerations.
+- **Any other pod holds the name** (unlabelled, owned, another image,
+  another runtime, mounted token, volumes, other tolerations): the bootstrap
+  refuses and exits, leaving the pod unchanged. A create that races with
+  such a pod, or a foreign labelled pod under another name, is reported as
+  `NAME COLLISION` and the pass is unhealthy. Resolve it by hand.
 
 **Limits** (each one enforced outside the reconciler as well):
 
@@ -535,6 +574,7 @@ an eval node), every 10s:
 | One container, the pinned pause image `mcr.microsoft.com/oss/kubernetes/pause:3.6` (change it in both the policy and `BOOTSTRAP_IMAGE`) | same policy |
 | Non-root, no privilege escalation, `RuntimeDefault` seccomp, no host access | Pod Security `restricted` on the namespace |
 | Nodes created | the pool's own `max-count`; the bootstrap only adds demand while there are zero eval nodes |
+| Scale-from-zero cycles caused by one pod | `BOOTSTRAP_MAX_SEEDS_PER_POD` (2, in memory) and `BOOTSTRAP_DEMAND_MAX_AGE_SECONDS` (1800, from the API) |
 
 Each denial names its rule, so a denied create (HTTP 422) can be
 diagnosed from the bootstrap log alone.
@@ -731,8 +771,43 @@ Record UTC timestamps for every step. Use pod UIDs to match events.
    containers are unaffected. Then `pkill -CONT -f install-sysbox-aks.sh`;
    within 30s `checked` is current again, the probe reaches sysbox-runc
    again, and the node relabels.
-9. **Scale-in and cleanup.** Stop all sandboxes and let the pool return to
+9. **Direct node assignment is held.** Write a pod manifest for
+   `openhands-runtimes` with `runtimeClassName: sysbox-runc` and
+   `spec.nodeName: <eval node>` (the smoke pod with `nodeName` added). Check
+   it with `kubectl create --dry-run=server -f <file>`, which stores nothing:
+   - after `kubectl cordon <node>` (the registrar removes the label within
+     15s), it is denied with `direct node assignment held: Sysbox eval node
+     <node> is not verified for its current boot`
+   - the same manifest with `runtimeClassName` removed, or in another
+     namespace, is admitted
+   - after `kubectl uncordon <node>` and relabelling, it is admitted.
+10. **Per-pod reservation bound.** With the pool at 0 and the bootstrap
+   applied (for this test, `BOOTSTRAP_TTL_SECONDS=120` on the Deployment),
+   create one Sysbox pod the pool can never fit (for example a CPU request
+   larger than the VM size). Expect at most two `created reservation` lines
+   for it, then `not seeding: every pending Sysbox pod already had 2
+   reservation(s)` and `exhausted=1`. Delete it; a new, fitting pod is
+   seeded normally. Restore the TTL afterwards.
+11. **Scale-in and cleanup.** Stop all sandboxes and let the pool return to
    0. Confirm that no reservation remains and the bootstrap stays Ready.
+
+### Offline tests and CI
+
+`scripts/test_aks_sysbox_eval.py` covers these scripts and policies offline.
+The `test-scripts` workflow runs it twice:
+
+- `test-scripts` (unprivileged): every test, including the admission-policy
+  (CEL) cases, which fail rather than skip if `cel-python` is missing
+  (`AKS_SYSBOX_EVAL_REQUIRE_CEL=1`). The root-only cases skip here: the
+  root-owned guard install, the receipt chown and the ownership refusals.
+- `aks-sysbox-eval-root`: only this file, as root, with `cel-python`. It
+  fails if any of its tests is skipped.
+
+Locally, as root and as an unprivileged user:
+
+```bash
+uv run --python 3.12 --with pytest --with PyYAML --with cel-python python -m pytest scripts/test_aks_sysbox_eval.py -q -rs
+```
 
 ## Teardown
 

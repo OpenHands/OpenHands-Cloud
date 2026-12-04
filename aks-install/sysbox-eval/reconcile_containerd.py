@@ -73,10 +73,18 @@ BEGIN = "# BEGIN openhands-sysbox-aks-eval (managed block; do not edit)"
 END = "# END openhands-sysbox-aks-eval"
 
 EXIT_UNCHANGED, EXIT_CHANGED, EXIT_REFUSED, EXIT_ERROR = 0, 10, 3, 1
+# The new bytes replaced the file (they are what a reader sees now), but the
+# directory fsync after the rename failed: the replacement is live, not
+# certified durable. Distinct from EXIT_ERROR, which never says what is on disk.
+EXIT_NOT_DURABLE = 4
 
 
 class Refused(Exception):
     """The host is in a state this helper does not own or understand."""
+
+
+class NotDurable(Exception):
+    """The atomic replace happened; the directory fsync after it failed."""
 
 
 def render_block(systemd_cgroup: bool, binary: str = BINARY) -> str:
@@ -311,11 +319,14 @@ def atomic_write(path: str, data: str) -> None:
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
-    dfd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
     try:
-        os.fsync(dfd)
-    finally:
-        os.close(dfd)
+        dfd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError as exc:
+        raise NotDurable(f"replaced {path}, but the directory fsync failed: {exc}") from exc
 
 
 def _record(state_dir: str, action: str, before: str, after: str) -> None:
@@ -371,6 +382,10 @@ def main(argv: list[str] | None = None) -> int:
     except Refused as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return EXIT_REFUSED
+    except NotDurable as exc:
+        print(f"ERROR: {args.action}: {exc}; sha256={_sha(desired)} is live but not certified durable",
+              file=sys.stderr)
+        return EXIT_NOT_DURABLE
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return EXIT_ERROR

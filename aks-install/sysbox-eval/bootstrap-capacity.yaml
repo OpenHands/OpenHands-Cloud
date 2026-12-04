@@ -275,6 +275,12 @@ spec:
               value: "900"
             - name: BOOTSTRAP_INTERVAL_SECONDS
               value: "10"
+            # Pending Sysbox pods older than this never trigger a reservation,
+            # and each pod triggers at most BOOTSTRAP_MAX_SEEDS_PER_POD.
+            - name: BOOTSTRAP_DEMAND_MAX_AGE_SECONDS
+              value: "1800"
+            - name: BOOTSTRAP_MAX_SEEDS_PER_POD
+              value: "2"
             - name: GATE_READY_FILE
               value: /tmp/bootstrap-pass
             - name: HOME
