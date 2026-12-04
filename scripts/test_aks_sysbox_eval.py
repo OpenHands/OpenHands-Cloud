@@ -1805,13 +1805,17 @@ def test_guard_is_staged_installed_before_apply_and_part_of_health():
 # ---------------------------------------------------------------------------
 # CEL: evaluate the admission policies offline (cel-python).
 # ---------------------------------------------------------------------------
-def vap_failures(policy, *, obj=None, old=None, params=None, operation="CREATE", sub_resource=""):
+def vap_failures(policy, *, obj=None, old=None, params=None, operation="CREATE", sub_resource=None):
     if os.environ.get("AKS_SYSBOX_EVAL_REQUIRE_CEL") == "1":  # CI: a missing evaluator is a failure, not a skip
         import celpy
     else:
         celpy = pytest.importorskip("celpy", reason="cel-python evaluates the admission policies offline")
     env = celpy.Environment()
-    request = {"operation": operation, "subResource": sub_resource}  # the API server always sets both
+    # A top-level request may omit subResource completely (observed on AKS for
+    # Pod CREATE), so the key is left out unless a test passes one.
+    request = {"operation": operation}
+    if sub_resource is not None:
+        request["subResource"] = sub_resource
     act = {"object": celpy.json_to_cel(obj), "oldObject": celpy.json_to_cel(old),
            "params": celpy.json_to_cel(params), "request": celpy.json_to_cel(request)}
     variables = {}
@@ -1825,7 +1829,13 @@ def vap_failures(policy, *, obj=None, old=None, params=None, operation="CREATE",
         if not isinstance(out, celpy.celtypes.BoolType):
             raise AssertionError(f"evaluation error in {val['expression']!r}: {out!r}")
         if not out:
-            failures.append(val.get("message", val.get("messageExpression")))
+            if "messageExpression" in val:  # evaluated as the API server does; an error is a test failure
+                msg = env.program(env.compile(val["messageExpression"])).evaluate(act)
+                if not isinstance(msg, str):  # StringType is a str subclass; an error is not
+                    raise AssertionError(f"evaluation error in {val['messageExpression']!r}: {msg!r}")
+                failures.append(str(msg))
+            else:
+                failures.append(val["message"])
     return failures
 
 
@@ -1853,9 +1863,45 @@ def direct_pod(node_name=None, runtime_class="sysbox-runc", node_selector=None, 
             "spec": spec}
 
 
-def create_failures(pod, eval_nodes):
+def create_failures(pod, eval_nodes, sub_resource=None):
     policy = docs_of("installer.yaml")[("ValidatingAdmissionPolicy", "openhands-sysbox-eval-bind-gate")]
-    return [f for n in eval_nodes for f in vap_failures(policy, obj=pod, params=n)]
+    return [f for n in eval_nodes for f in vap_failures(policy, obj=pod, params=n, sub_resource=sub_resource)]
+
+
+# Top-level Pod CREATE as seen on AKS (no subResource key at all) and with an
+# explicit empty one; both must evaluate cleanly (no CEL error).
+POD_SUBRESOURCE = pytest.mark.parametrize("sub_resource", [None, ""], ids=["subresource-omitted", "subresource-empty"])
+
+
+@POD_SUBRESOURCE
+def test_bind_gate_direct_pod_create_denies_explicitly_whether_or_not_subresource_is_present(sub_resource):
+    stale = eval_node("eval-b", boot="boot-after-reboot", labeled=True, receipt=BOOT)
+    cordoned = eval_node("eval-e", labeled=True, receipt=BOOT, cordoned=True)
+    fresh = eval_node("eval-a", labeled=True, receipt=BOOT)
+    for held in ("eval-b", "eval-e"):
+        failures = create_failures(direct_pod(held), [fresh, stale, cordoned], sub_resource)
+        assert failures and all(f.startswith("direct node assignment held: Sysbox eval node " + held) for f in failures)
+    assert not create_failures(direct_pod("eval-a"), [fresh, stale, cordoned], sub_resource)
+
+
+@POD_SUBRESOURCE
+@pytest.mark.parametrize("pod", [
+    direct_pod("eval-e", runtime_class=None),
+    direct_pod("eval-e", runtime_class="runc"),
+    direct_pod(None),
+    direct_pod(None, node_selector={"kubernetes.io/hostname": "eval-e"}),
+    direct_pod("aks-platform-0"),
+], ids=["no-runtime-class-with-node", "runc-with-node", "scheduler-placed", "hostname-selector", "other-pool-node"])
+def test_bind_gate_direct_pod_create_allows_runc_and_scheduler_placed_pods_without_subresource(pod, sub_resource):
+    cordoned = eval_node("eval-e", labeled=True, receipt=BOOT, cordoned=True)
+    assert not create_failures(pod, [cordoned], sub_resource)
+
+
+def test_bind_gate_reads_subresource_only_behind_has():
+    policy = docs_of("installer.yaml")[("ValidatingAdmissionPolicy", "openhands-sysbox-eval-bind-gate")]["spec"]
+    text = json.dumps(policy)
+    assert text.count("request.subResource") == 2  # the has() test and the guarded comparison
+    assert "has(request.subResource) && request.subResource == 'binding'" in text
 
 
 def test_bind_gate_holds_direct_node_assignment_of_sysbox_pods_to_unverified_eval_nodes():

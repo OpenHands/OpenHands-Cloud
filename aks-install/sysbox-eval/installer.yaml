@@ -334,13 +334,15 @@ spec:
       expression: "'node-restriction.kubernetes.io/openhands-sysbox-runtime'"
     - name: receipt
       expression: "'openhands.dev/sysbox-verified-boot-id'"
+    # A top-level Pod request may omit request.subResource entirely (seen on
+    # AKS); it is read only behind has(), and only here.
     - name: isBinding
-      expression: "request.subResource == 'binding'"
+      expression: "has(request.subResource) && request.subResource == 'binding'"
     - name: target
       expression: >-
         variables.isBinding
           ? (has(object.target) && has(object.target.name) ? object.target.name : '')
-          : (request.subResource == '' && has(object.spec) &&
+          : (has(object.spec) &&
              has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'sysbox-runc' &&
              has(object.spec.nodeName) ? object.spec.nodeName : '')
   validations:
