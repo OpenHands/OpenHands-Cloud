@@ -1,0 +1,30 @@
+{{- if (index .Values "runtime-api").enabled }}
+{{- $settings := dict "version" 1 "enabled" false }}
+{{- $appEnv := .Values.env | default dict }}
+{{- $globalEnv := (.Values.global | default dict).agentServerEnv | default dict }}
+{{- $agentEnv := .Values.agentServerEnv | default dict }}
+{{- $legacyEnv := (get $appEnv "OH_AGENT_SERVER_ENV" | default "{}" | toString) | fromJson }}
+{{- $hasOverride := false }}
+{{- range $name := list "LMNR_PROJECT_API_KEY" "LMNR_BASE_URL" "LMNR_FORCE_HTTP" "LMNR_HTTP_PORT" }}
+  {{- if or (hasKey $appEnv $name) (hasKey $globalEnv $name) (hasKey $agentEnv $name) (hasKey $legacyEnv $name) }}
+    {{- $hasOverride = true }}
+  {{- end }}
+{{- end }}
+{{- /* Preserve explicit exporter configuration, including empty values. */}}
+{{- if and .Values.laminar.enabled (not $hasOverride) }}
+  {{- $apiKey := .Values.laminar.apiKeyFromSecret | default dict }}
+  {{- $baseURL := .Values.laminar.baseUrlFromSecret | default dict }}
+  {{- if or $apiKey $baseURL }}
+    {{- $apiKeyRef := dict "name" (required "laminar.apiKeyFromSecret.name is required for sandbox tracing" $apiKey.name) "key" (required "laminar.apiKeyFromSecret.key is required for sandbox tracing" $apiKey.key) }}
+    {{- $baseURLRef := dict "name" (required "laminar.baseUrlFromSecret.name is required for sandbox tracing" $baseURL.name) "key" (required "laminar.baseUrlFromSecret.key is required for sandbox tracing" $baseURL.key) }}
+    {{- $settings = dict "version" 1 "enabled" true "apiKeySecret" $apiKeyRef "baseUrlSecret" $baseURLRef "forceHttp" .Values.laminar.forceHttp "httpPort" .Values.laminar.httpPort }}
+  {{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-runtime-laminar
+  namespace: {{ .Release.Namespace }}
+data:
+  laminar.json: {{ $settings | toJson | quote }}
+{{- end }}
