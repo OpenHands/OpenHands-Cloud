@@ -45,6 +45,8 @@ REGISTER_TIMEOUT_SECONDS="${REGISTER_TIMEOUT_SECONDS:-120}"
 RESTART_TIMEOUT_SECONDS="${RESTART_TIMEOUT_SECONDS:-120}"
 ROLLBACK_PROBE_TIMEOUT_SECONDS="${ROLLBACK_PROBE_TIMEOUT_SECONDS:-120}"
 POLL_SECONDS="${POLL_SECONDS:-3}"
+# Unchanged config: re-probe a running containerd this long before restarting it.
+UNCHANGED_PROBE_SECONDS="${UNCHANGED_PROBE_SECONDS:-15}"
 
 log() { echo "==> $*"; }
 refuse() { echo "REFUSED: $*" >&2; exit 1; }
@@ -183,7 +185,7 @@ registered() {
     && cri_info | python3 -I "$STAGE/reconcile_containerd.py" verify-cri
 }
 wait_registered() {
-  local deadline=$((SECONDS + REGISTER_TIMEOUT_SECONDS))
+  local deadline=$((SECONDS + ${1:-$REGISTER_TIMEOUT_SECONDS}))
   while [ "$SECONDS" -lt "$deadline" ]; do registered && return 0; sleep "$POLL_SECONDS"; done
   return 1
 }
@@ -275,8 +277,18 @@ if [ "$post_apply_sha" != "$CANDIDATE_SHA256" ]; then
   exit 2
 fi
 [ "$rc" -eq 0 ] || [ "$rc" -eq 10 ] || rollback "apply exit $rc after writing the managed block"
-if [ "$rc" -eq 10 ] || ! registered >/dev/null; then
-  log "restarting containerd to load sysbox-runc"
+# rc 10: the bytes changed, so containerd must load them now. rc 0: the bytes
+# were already in place; a running containerd may simply answer the CRI probe
+# slowly or transiently, so re-probe for a short fixed bound before paying for
+# a restart. If it still is not registered, restart and roll back as before.
+restart_needed=
+if [ "$rc" -eq 10 ]; then
+  restart_needed="config changed"
+elif ! wait_registered "$UNCHANGED_PROBE_SECONDS" >/dev/null; then
+  restart_needed="config unchanged but sysbox-runc not registered within ${UNCHANGED_PROBE_SECONDS}s"
+fi
+if [ -n "$restart_needed" ]; then
+  log "restarting containerd to load sysbox-runc ($restart_needed)"
   # A failed or hung restart must reach the rollback. Under set -e, a bare
   # `systemctl restart` would exit the script first and leave the block in place.
   if ! timeout "$RESTART_TIMEOUT_SECONDS" systemctl restart containerd; then

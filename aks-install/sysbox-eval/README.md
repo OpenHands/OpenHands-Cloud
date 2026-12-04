@@ -33,7 +33,7 @@ here.
 | `installer` → `install-sysbox-aks.sh` on host | Checks host identity and prerequisites, runs `plan` (refusing unknown state before any host change), installs Sysbox, `apply`, restarts containerd, waits for registration and rolls back if it does not appear | privileged + hostPID; no token |
 | `reconcile_containerd.py` | One managed TOML block under `io.containerd.cri.v1.runtime`, appended without changing the declared `version` (2 or 3) or other tables. It mirrors runc's `SystemdCgroup`, validates the result, and replaces the file atomically. It can remove its own block exactly | host root |
 | `node-gate.sh gate` (registrar) | Sets the readiness label `node-restriction.kubernetes.io/openhands-sysbox-runtime=verified` together with a **bootID receipt** annotation, in one PATCH. It does so only while all of these hold: the host evidence is from this boot and fresh, `Node.status.runtimeHandlers` lists `sysbox-runc` with `userNamespaces: true`, the node is not cordoned, and this pass renewed the node's heartbeat Lease. Otherwise it removes both. It reports Ready only from a fresh read of the node, so a rejected or ineffective PATCH never yields Ready | `get`/`patch` nodes; Leases in its namespace. The policies allow only that label (value `verified`) and that receipt on its own node, require the receipt to equal the node's current bootID and the node to be schedulable, and allow writes only to its own node's Lease |
-| `sysbox-runc-guard.sh` → `/usr/local/sbin/openhands-sysbox-runc-guard` | containerd's `BinaryName` for `sysbox-runc`. Refuses `create`/`run`/`restore`/`start` (and anything it cannot classify) before `/usr/bin/sysbox-runc` runs, unless `/run/openhands-sysbox-aks/verified` is root-owned, not group/other writable, and names the current boot. Passes `features`, `--version`, `state`, `delete`, `kill` and other existing-container operations through, so registration and cleanup never deadlock | host root; installed by the installer, never by the API |
+| `sysbox-runc-guard.sh` → `/usr/local/sbin/openhands-sysbox-runc-guard` | containerd's `BinaryName` for `sysbox-runc`. Refuses `create`/`run`/`restore`/`start` (and anything it cannot classify) before `/usr/bin/sysbox-runc` runs, unless `/run/openhands-sysbox-aks/verified` is root-owned, not group/other writable, names the current boot, and has exactly one `checked` epoch at most 90s old and at most 5s ahead (the registrar's bound; the installer rewrites it every 30s). A missing, malformed or expired `checked` counts as unverified. Passes `features`, `--version`, `state`, `delete`, `kill` and other existing-container operations through, so registration and cleanup never deadlock | host root; installed by the installer, never by the API |
 | `openhands-sysbox-eval-bind-gate` (policy) | Denies a `pods/binding` in `openhands-runtimes` to an eval node unless that Node, as the API server reads it, has the readiness label, a receipt equal to its current bootID, and is schedulable. Other namespaces and other pools are not evaluated against eval nodes | grants nothing; a `ValidatingAdmissionPolicy` with each eval Node as a param |
 | `bootstrap-capacity.yaml` (**opt-in**) | Zero-node seed: one runc pause pod that selects the pool's durable labels, only while Sysbox demand is pending and no eval node exists (see "Scale from zero") | `list` pods in `openhands-runtimes`; `get` the installer DaemonSet; `list`/`create`/`delete` pods in `openhands-sysbox-capacity` only. No Node access |
 | `node-gate.sh expire` (expiry, Deployment) | Runs **off** the eval nodes. Every 5s it removes the label and receipt from any eval node whose receipt is missing, differs from the node's bootID, or whose heartbeat Lease is missing, from another boot, or expired | `get`/`list`/`patch` nodes, read Leases. The policy allows only *removing* the label and receipt, on eval nodes |
@@ -172,7 +172,7 @@ guard alone does not prevent an early bind.
 | Outcome | Layer | When it applies | How to see it |
 | --- | --- | --- | --- |
 | **Binding held** | `openhands-sysbox-eval-bind-gate` (API server) | The Node already reports the new bootID (or lacks the label or receipt, or is cordoned). The scheduler's bind is denied and the pod stays Pending, unbound | Pod `spec.nodeName` empty; scheduler event `FailedScheduling`/`Binding rejected` with `binding held: Sysbox eval node <n> is not verified for its current boot` |
-| **Start blocked** | runtime guard (node) | The pod was bound before the API server saw the new bootID, or the receipt was deleted (drift, installer restart). Every `create`/`start` fails until the installer re-verifies this boot | `FailedCreatePodSandBox` / `CreateContainerError` containing `openhands-sysbox-runc-guard: refusing 'create'`; kubelet retries with backoff and the pod starts after verification |
+| **Start blocked** | runtime guard (node) | The pod was bound before the API server saw the new bootID, or the receipt was deleted (drift, installer restart), or its `checked` epoch went stale because the installer stopped refreshing it (hung, killed or SIGSTOPped) for more than 90s. Every `create`/`start` fails until the installer re-verifies this boot | `FailedCreatePodSandBox` / `CreateContainerError` containing `openhands-sysbox-runc-guard: refusing 'create'`; kubelet retries with backoff and the pod starts after verification |
 | **Residual CNI failure** | none | A pod already bound reaches kubelet before Azure CNI is ready. CNI setup runs before the runtime is called, so the guard never sees it | `FailedCreatePodSandBox` naming the CNI/IPAM plugin, not the guard; kubelet retries |
 
 Both new layers fail closed. The bind gate uses `failurePolicy: Fail`, so an
@@ -222,7 +222,12 @@ validatingadmissionpolicy/openhands-sysbox-eval-bind-gate`.
 
   A refused pod retries with backoff and does not modify the host.
 - **Idempotent:** a repeat run gives byte-identical output. Containerd restarts
-  only when the file changed or the live CRI lacks the handler.
+  at once when `apply` changed the file. When the file was already correct,
+  the installer re-probes the live CRI for up to `UNCHANGED_PROBE_SECONDS`
+  (15) and restarts containerd only if the handler is still missing, so a
+  slow or transiently failing `crictl info` does not restart a healthy
+  containerd. A restart that still does not register the handler rolls back
+  as below.
 - **Atomic:** a temporary file in `/etc/containerd` with the original mode and
   owner, fsync, `rename`, then fsync of the directory.
 - **Retained:** `/var/lib/openhands-sysbox-aks/` holds the first-seen
@@ -667,7 +672,12 @@ Record UTC timestamps for every step. Use pod UIDs to match events.
    - `containerd config dump | grep -A3 'runtimes.sysbox-runc.options'` shows
      the guard as `BinaryName`
    - `cat /run/openhands-sysbox-aks/verified` matches
-     `cat /proc/sys/kernel/random/boot_id`
+     `cat /proc/sys/kernel/random/boot_id`, and its `checked` is within 30s
+     of `date +%s` (re-run it: the value advances about every 30s)
+   - on a re-run of the installer pod (`kubectl -n openhands-sysbox-eval
+     delete pod <installer pod on n>`), the log has no `restarting containerd`
+     line unless it also names `config unchanged but sysbox-runc not
+     registered within 15s`
 
    Then run the smoke pod (acceptance above).
 3. **Real zero-node conversation.** Pool at 0 nodes, `min-count 0`, bootstrap
@@ -710,7 +720,18 @@ Record UTC timestamps for every step. Use pod UIDs to match events.
    installer deletes `verified`, the gate closes and new starts are refused.
    Restore with `rollout restart ds/sysbox-aks-eval`, and confirm the node
    re-verifies.
-8. **Scale-in and cleanup.** Stop all sandboxes and let the pool return to
+8. **Stale verification closes the guard.** On a verified node with no
+   pending eval pods, from the host run
+   `pkill -STOP -f install-sysbox-aks.sh` and record the time. Within about
+   90s of the last `checked` value the registrar removes the label and
+   receipt, and on the host
+   `/usr/local/sbin/openhands-sysbox-runc-guard --root /tmp/guard-probe create --bundle /nonexistent probe`
+   prints `openhands-sysbox-runc-guard: refusing 'create'` (before 90s it
+   reaches sysbox-runc, which fails on the missing bundle instead). Running
+   containers are unaffected. Then `pkill -CONT -f install-sysbox-aks.sh`;
+   within 30s `checked` is current again, the probe reaches sysbox-runc
+   again, and the node relabels.
+9. **Scale-in and cleanup.** Stop all sandboxes and let the pool return to
    0. Confirm that no reservation remains and the bootstrap stays Ready.
 
 ## Teardown

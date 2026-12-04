@@ -9,8 +9,13 @@
 # The receipt is the installer's verified file, which lives on tmpfs, is
 # written atomically only after the live CRI check passes, and is deleted on
 # any drift. It must be a root-owned regular file, not writable by group or
-# other, in a directory with the same properties, and its boot_id must equal
-# the current kernel boot_id.
+# other, in a directory with the same properties, its boot_id must equal the
+# current kernel boot_id, and its checked epoch must be fresh: at most MAX_AGE
+# (90s, the registrar's VERIFIED_MAX_AGE_SECONDS; the installer rewrites it
+# every 30s while healthy) old and at most 5s in the future. A missing,
+# repeated, malformed or out-of-range checked value counts as unverified, so
+# a stalled or killed installer stops new workload starts within 90s even
+# though the file itself survives until reboot.
 #
 # Always passed through, so containerd can register the handler and clean up:
 # --version/--help (no subcommand), features, state, delete, kill, list, ps,
@@ -23,6 +28,8 @@
 REAL=/usr/bin/sysbox-runc
 RECEIPT=/run/openhands-sysbox-aks/verified
 BOOT_ID=/proc/sys/kernel/random/boot_id
+MAX_AGE=90
+MAX_SKEW=5
 
 verified() {
   [ -f "$RECEIPT" ] && [ ! -L "$RECEIPT" ] || return 1
@@ -37,12 +44,23 @@ verified() {
     shift 2
   done
   IFS= read -r line < "$RECEIPT" || [ -n "$line" ] || return 1
-  want=
+  want= checked= seen=
   for word in $line; do
-    case "$word" in boot_id=*) want=${word#boot_id=} ;; esac
+    case "$word" in
+      boot_id=*) want=${word#boot_id=} ;;
+      checked=*) checked=${word#checked=}; seen=x$seen ;;
+    esac
   done
-  IFS= read -r now < "$BOOT_ID" || return 1
-  [ -n "$want" ] && [ "$want" = "$now" ]
+  IFS= read -r boot < "$BOOT_ID" || return 1
+  [ -n "$want" ] && [ "$want" = "$boot" ] || return 1
+  # Exactly one checked value: decimal digits, no leading zero (shell
+  # arithmetic would read it as octal), at most 12 digits (no overflow).
+  [ "$seen" = x ] || return 1
+  case "$checked" in ''|0*|*[!0-9]*) return 1 ;; esac
+  [ "${#checked}" -le 12 ] || return 1
+  epoch=$(date +%s) || return 1
+  case "$epoch" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$checked" -le $((epoch + MAX_SKEW)) ] && [ $((epoch - checked)) -le "$MAX_AGE" ]
 }
 
 # The runc subcommand: the first argument that is neither a global flag nor

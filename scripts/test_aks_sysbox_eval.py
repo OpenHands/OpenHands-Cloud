@@ -887,6 +887,15 @@ with open(T + "/calls.log", "a") as log:
     log.write("crictl " + " ".join(sys.argv[1:]) + "\\n")
 if os.path.exists(T + "/containerd-down"):
     sys.exit(1)
+fail_first = os.environ.get("FAKE_CRI_FAIL_FIRST") or "0"  # transient CRI errors, then normal
+if fail_first == "until-restart" and not os.path.exists(T + "/restarts"):
+    sys.exit(1)  # this containerd only answers once it has been restarted
+fail_first = int(fail_first) if fail_first.isdigit() else 0
+if fail_first:
+    n = int(open(T + "/cri-calls").read()) if os.path.exists(T + "/cri-calls") else 0
+    open(T + "/cri-calls", "w").write(str(n + 1))
+    if n < fail_first:
+        sys.exit(1)
 cfg = open(os.environ["FAKE_CONFIG"]).read() if os.path.exists(os.environ["FAKE_CONFIG"]) else ""
 ready = os.environ.get("FAKE_PROBE") != "not-ready"
 info = {"config": {"containerd": {"runtimes": {"runc": {}}}},
@@ -927,7 +936,7 @@ RECONCILE=(reconcile)
 
 
 def run_register(tmp_path, *, config=AKS_V3, registers=False, restart="ok", remove=None, probe=None,
-                 kubelet="up", apply=None):
+                 kubelet="up", apply=None, cri_fail_first=0, unchanged_probe=1):
     for tool in ("timeout", "sha256sum"):
         if not shutil.which(tool):
             pytest.skip(f"{tool} (GNU coreutils, as on the Ubuntu host) is required")
@@ -945,6 +954,7 @@ def run_register(tmp_path, *, config=AKS_V3, registers=False, restart="ok", remo
     harness = f"""set -euo pipefail
 STAGE="{EVAL}"; CONFIG="{cfg}"; STATE_DIR="{state}"; FAILED="{state}/FAILED"
 REGISTER_TIMEOUT_SECONDS=1; RESTART_TIMEOUT_SECONDS=2; ROLLBACK_PROBE_TIMEOUT_SECONDS=1; POLL_SECONDS=0.1
+UNCHANGED_PROBE_SECONDS={unchanged_probe}
 log() {{ echo "==> $*"; }}
 refuse() {{ echo "REFUSED: $*" >&2; exit 3; }}
 {FAKE_RECONCILE}
@@ -954,7 +964,7 @@ echo REACHED_END
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_DIR": str(tmp_path),
            "FAKE_CONFIG": str(cfg), "FAKE_REGISTERS": "1" if registers else "0", "FAKE_RESTART": restart,
            "FAKE_REMOVE": remove or "", "FAKE_PROBE": probe or "", "FAKE_KUBELET": kubelet,
-           "FAKE_APPLY": apply or ""}
+           "FAKE_APPLY": apply or "", "FAKE_CRI_FAIL_FIRST": str(cri_fail_first)}
     started = time.monotonic()
     result = subprocess.run(["/bin/bash", "-c", harness], capture_output=True, text=True, timeout=60, env=env)
     elapsed = time.monotonic() - started
@@ -1092,6 +1102,60 @@ def test_successful_registration_skips_rollback(tmp_path):
     assert result.returncode == 0 and "REACHED_END" in result.stdout
     assert failed is None and config == rc.plan(AKS_V3)
     assert "systemctl reset-failed containerd" not in calls
+
+
+def test_unchanged_config_rides_out_a_transient_cri_failure_without_restarting(tmp_path):
+    # The block is already in place (apply exit 0) and containerd has it
+    # loaded; the first CRI probes fail transiently. Re-probing within the
+    # short bound must succeed without restarting a healthy containerd.
+    result, calls, failed, config, _ = run_register(tmp_path, config=rc.plan(AKS_V3), registers=True,
+                                                     cri_fail_first=3, unchanged_probe=5)
+    assert result.returncode == 0 and "REACHED_END" in result.stdout, result.stderr
+    assert failed is None and config == rc.plan(AKS_V3)
+    assert "systemctl restart containerd" not in calls
+    assert sum(c.startswith("crictl ") for c in calls) >= 4  # 3 failures, then the passing probe
+
+
+def test_unchanged_config_already_registered_is_not_restarted(tmp_path):
+    result, calls, failed, _, _ = run_register(tmp_path, config=rc.plan(AKS_V3), registers=True)
+    assert result.returncode == 0 and failed is None
+    assert "systemctl restart containerd" not in calls
+
+
+def test_unchanged_config_persistently_unregistered_restarts_after_the_bound_then_rolls_back(tmp_path):
+    result, calls, failed, config, elapsed = run_register(tmp_path, config=rc.plan(AKS_V3), unchanged_probe=1)
+    assert result.returncode == 1 and "REACHED_END" not in result.stdout
+    i = calls.index("systemctl restart containerd")
+    assert any(c.startswith("crictl ") for c in calls[:i])  # probed before the restart
+    assert "config unchanged but sysbox-runc not registered within 1s" in result.stdout
+    assert config == AKS_V3 and failed_fields(failed)["result"] == "recovered"
+    assert 'cause="sysbox-runc not registered within 1s"' in failed
+
+
+def test_unchanged_config_recovers_by_restart_when_reprobing_is_not_enough(tmp_path):
+    # Probes fail for the whole bound; the restart then fixes it and the
+    # post-restart wait succeeds: no rollback, block kept.
+    result, calls, failed, config, _ = run_register(tmp_path, config=rc.plan(AKS_V3), registers=True,
+                                                     cri_fail_first="until-restart", unchanged_probe=1)
+    assert result.returncode == 0 and "REACHED_END" in result.stdout, result.stderr
+    assert failed is None and config == rc.plan(AKS_V3)
+    i = calls.index("systemctl restart containerd")
+    assert sum(c.startswith("crictl ") for c in calls[:i]) >= 2  # re-probed before restarting
+    assert calls.count("systemctl restart containerd") == 1
+
+
+def test_changed_config_restarts_immediately_without_the_unchanged_probe(tmp_path):
+    result, calls, failed, config, elapsed = run_register(tmp_path, registers=True, unchanged_probe=30)
+    assert result.returncode == 0 and failed is None and config == rc.plan(AKS_V3)
+    i = calls.index("systemctl restart containerd")
+    assert not any(c.startswith("crictl ") for c in calls[:i])
+    assert elapsed < 20  # did not wait out the 30s unchanged-config bound
+
+
+def test_installer_bounds_the_unchanged_config_probe():
+    script = (EVAL / "install-sysbox-aks.sh").read_text()
+    assert 'UNCHANGED_PROBE_SECONDS="${UNCHANGED_PROBE_SECONDS:-15}"' in script
+    assert 'wait_registered "$UNCHANGED_PROBE_SECONDS"' in script
 
 
 def test_restored_cri_check():
@@ -1325,7 +1389,7 @@ GUARD_TRUSTED_UID_LINE = '    [ "$1" = 0 ] || return 1\n'
 
 
 def make_guard(tmp_path, *, receipt="boot-now", receipt_mode=0o644, dir_mode=0o755, owner=0,
-               symlink=False, trusted_uid=None):
+               symlink=False, trusted_uid=None, checked="fresh"):
     """A copy of the shipped guard with its paths pointed into tmp_path.
 
     Test-local owner adaptation: the copy trusts `trusted_uid` (default: the
@@ -1355,7 +1419,13 @@ def make_guard(tmp_path, *, receipt="boot-now", receipt_mode=0o644, dir_mode=0o7
     guard.chmod(0o755)
     if receipt is not None:
         target = tmp_path / "elsewhere" if symlink else run / "verified"
-        target.write_text(f"boot_id={receipt} checked={int(time.time())} sysbox=0.7.2 config_sha256=x\n")
+        if checked == "fresh":
+            checked_field = f" checked={int(time.time())}"
+        elif isinstance(checked, int):
+            checked_field = f" checked={int(time.time()) + checked}"  # offset from now
+        else:
+            checked_field = checked  # raw text, or "" for no field
+        target.write_text(f"boot_id={receipt}{checked_field} sysbox=0.7.2 config_sha256=x\n")
         target.chmod(receipt_mode)
         if owner:
             os.chown(target, owner, owner)
@@ -1408,6 +1478,52 @@ def test_guard_execs_sysbox_with_identical_arguments_once_verified_for_this_boot
     args = [a.replace("LOGFILE", str(tmp_path / "l")) for a in SHIM_CREATE] + ["arg with space", ""]
     result, ran, forwarded = run_guard(tmp_path, guard, *args)
     assert result.returncode == 0 and "REAL_RAN" in result.stdout and forwarded == args
+
+
+STALE_CHECKED = {
+    "expired": -91, "long-expired": -86400, "future": 60, "missing": "", "empty": " checked=",
+    "non-numeric": " checked=abc", "trailing-junk": " checked=1700000000x", "negative": " checked=-5",
+    "leading-zero": " checked=01700000000", "zero": " checked=0", "too-long": " checked=1234567890123",
+    "duplicate": "DUP", "arith-injection": " checked=now-1",
+}
+
+
+@pytest.mark.parametrize("state", list(STALE_CHECKED))
+def test_guard_refuses_starts_when_same_boot_verification_is_not_fresh(tmp_path, state):
+    checked = STALE_CHECKED[state]
+    if checked == "DUP":  # a fresh value alongside an expired one is still not trusted
+        now = int(time.time())
+        checked = f" checked={now - 1000} checked={now}"
+    guard = make_guard(tmp_path, checked=checked)
+    result, ran, _ = run_guard(tmp_path, guard, *[a.replace("LOGFILE", "/dev/null") for a in SHIM_CREATE])
+    assert result.returncode == 1 and not ran, result
+    assert "refusing 'create'" in result.stderr
+
+
+@pytest.mark.parametrize("offset", [-80, -1, 0, 3], ids=["80s-old", "1s-old", "now", "3s-ahead"])
+def test_guard_accepts_fresh_same_boot_verification_within_the_registrar_bound(tmp_path, offset):
+    guard = make_guard(tmp_path, checked=offset)
+    result, ran, _ = run_guard(tmp_path, guard, *[a.replace("LOGFILE", "/dev/null") for a in SHIM_CREATE])
+    assert result.returncode == 0 and ran, result.stderr
+
+
+@pytest.mark.parametrize("args", [["features"], ["--root", "/r", "delete", "--force", "abc"],
+                                  ["--root", "/r", "kill", "abc", "9"], ["--root", "/r", "state", "abc"]],
+                         ids=["features", "delete", "kill", "state"])
+def test_guard_still_passes_discovery_and_cleanup_through_when_verification_expired(tmp_path, args):
+    guard = make_guard(tmp_path, checked=-3600)
+    result, ran, forwarded = run_guard(tmp_path, guard, *args)
+    assert result.returncode == 0 and ran and forwarded == args, result.stderr
+
+
+def test_guard_freshness_bound_matches_the_registrar_and_writer():
+    guard, gate = GUARD.read_text(), (EVAL / "node-gate.sh").read_text()
+    installer = (EVAL / "install-sysbox-aks.sh").read_text()
+    assert "MAX_AGE=90\n" in guard and "MAX_SKEW=5\n" in guard and "${MAX_AGE:-" not in guard
+    assert 'VERIFIED_MAX_AGE_SECONDS="${VERIFIED_MAX_AGE_SECONDS:-90}"' in gate
+    assert '"$checked" -le $((now + 5))' in gate
+    # The writer refreshes well inside the bound (three chances per window).
+    assert 'sleep "${VERIFY_INTERVAL_SECONDS:-30}"' in installer
 
 
 @pytest.mark.parametrize("kwargs", [
