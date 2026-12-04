@@ -1,4 +1,8 @@
 {{- define "runtime-api.env" }}
+{{- if not (hasKey .Values.env "RUNTIME_LAMINAR_CONFIG_FILE") }}
+- name: RUNTIME_LAMINAR_CONFIG_FILE
+  value: /etc/openhands/runtime-laminar/laminar.json
+{{- end }}
 {{- $dbSslMode := (get .Values.env "DB_SSL_MODE") | default (.Values.database.sslMode | default "prefer") }}
 {{- range $key, $value := .Values.env }}
 - name: {{ $key }}
