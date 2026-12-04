@@ -49,6 +49,10 @@ in your overlay replaces each default without creating a duplicate entry.
 
 ## Structured feature flags
 
+To enable Model Router with the chart defaults, set `env.ENABLE_MODEL_ROUTER: "true"`.
+If your installation intentionally uses other structured flags, set
+`OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_MODEL_ROUTER: "true"` alongside them.
+
 The app reads web client feature flags in one of two modes. If any
 `OH_WEB_CLIENT_FEATURE_FLAGS_*` variable is set, the app ignores the plain
 flags `OH_ALLOW_USER_LLM_CONFIGURATION`, `HIDE_BILLING_PAGE` and
