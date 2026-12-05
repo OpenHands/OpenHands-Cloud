@@ -1,0 +1,76 @@
+suite: GitLab relay is off by default
+templates:
+  - gitlab-relay-deployment.yaml
+  - gitlab-relay-service.yaml
+  - gitlab-relay-network-policy.yaml
+  - deployment.yaml
+  - integration-events-deployment.yaml
+  - sandbox-network-policy.yaml
+  - validations.yaml
+  # deployment.yaml unconditionally checksums this ConfigMap into its pod
+  # annotations, so it must be compiled alongside it for the render to succeed.
+  - litellm-config-script.yaml
+release:
+  name: oh
+  namespace: openhands
+set:
+  # Isolates these checks from the unrelated automation.filestore.type guard.
+  automation.enabled: false
+tests:
+  - it: renders no relay Deployment, Service or NetworkPolicy
+    template: gitlab-relay-deployment.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: renders no relay Service
+    template: gitlab-relay-service.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: renders no relay NetworkPolicy
+    template: gitlab-relay-network-policy.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: passes validation with the shipped defaults
+    template: validations.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: sets no GITLAB_RELAY_* env on the web/API pods
+    template: deployment.yaml
+    set:
+      gitlab.enabled: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_ENABLED")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_BASE_URL")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_DIRECT_LISTENER")]
+  - it: sets no GITLAB_RELAY_* env on the integrations pods
+    template: integration-events-deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_DIRECT_LISTENER")]
+  - it: leaves OH_AGENT_SERVER_ENV untouched when a proxy is set
+    template: deployment.yaml
+    set:
+      global.agentServerEnv.HTTPS_PROXY: http://proxy.corp.example:3128
+      global.agentServerEnv.NO_PROXY: localhost,svc
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="OH_AGENT_SERVER_ENV")].value
+          value: '{"HTTPS_PROXY":"http://proxy.corp.example:3128","NO_PROXY":"localhost,svc"}'
+  - it: adds no relay egress rule to the sandbox policy
+    template: sandbox-network-policy.yaml
+    set:
+      sandboxNetworkPolicy.enabled: true
+    asserts:
+      - notContains:
+          path: spec.egress
+          content:
+            ports:
+              - protocol: TCP
+                port: 8443
+          any: true

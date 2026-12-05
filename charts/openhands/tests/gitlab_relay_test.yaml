@@ -1,0 +1,599 @@
+suite: GitLab relay direct TLS listener
+templates:
+  - gitlab-relay-deployment.yaml
+  - gitlab-relay-service.yaml
+  - gitlab-relay-network-policy.yaml
+  - deployment.yaml
+  - sandbox-network-policy.yaml
+  - validations.yaml
+  # deployment.yaml unconditionally checksums this ConfigMap into its pod
+  # annotations, so it must be compiled alongside it for the render to succeed.
+  - litellm-config-script.yaml
+release:
+  name: oh
+  namespace: openhands
+set:
+  # Isolates these checks from the unrelated automation.filestore.type guard.
+  automation.enabled: false
+  gitlab.enabled: true
+  global.gitlabRelay.enabled: true
+  global.gitlabRelay.baseUrl: https://openhands-gitlab-relay.openhands.svc.cluster.local:443/api/git-relay/gitlab
+  global.gitlabRelay.tls.existingSecret: gitlab-relay-tls
+  global.agentServerEnv.GIT_SSL_CAINFO: /etc/openhands/ca-bundle/ca-bundle.crt
+  runtime-api.podIdentity.enabled: true
+  runtime-api.env.ADDITIONAL_CONFIGMAPS: openhands-ca-bundle:/etc/openhands/ca-bundle
+tests:
+  - it: keeps the required runtime and OAuth variables after replacing inheritedEnv
+    template: gitlab-relay-deployment.yaml
+    set:
+      global.gitlabRelay.inheritedEnv: [LOG_JSON]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME
+            value: remote
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ENABLE_OAUTH_V2_LOGIN
+            value: "true"
+          count: 1
+
+  - it: forwards the effective OAuth alias exactly once
+    template: gitlab-relay-deployment.yaml
+    set:
+      global.gitlabRelay.inheritedEnv: [OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_OAUTH_V2_LOGIN]
+      env.ENABLE_OAUTH_V2_LOGIN: "false"
+      env.OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_OAUTH_V2_LOGIN: "True"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_OAUTH_V2_LOGIN
+            value: "True"
+          count: 1
+
+  - it: rejects a non-remote runtime for the relay
+    template: validations.yaml
+    set:
+      env.RUNTIME: local
+    asserts:
+      - failedTemplate:
+          errorPattern: 'effective RUNTIME to be the literal value "remote"'
+
+  - it: rejects a disabled effective native OAuth flag for the relay
+    template: validations.yaml
+    set:
+      env.ENABLE_OAUTH_V2_LOGIN: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'effective ENABLE_OAUTH_V2_LOGIN to be the literal value'
+
+  - it: uses a disabled OAuth alias in preference to the default flag
+    template: validations.yaml
+    set:
+      env.OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_OAUTH_V2_LOGIN: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'effective OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_OAUTH_V2_LOGIN to be the literal value'
+
+  - it: accepts an enabled OAuth alias in preference to the disabled base flag
+    template: validations.yaml
+    set:
+      env.ENABLE_OAUTH_V2_LOGIN: "false"
+      env.OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_OAUTH_V2_LOGIN: "1"
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: accepts the legacy OAuth opt-out while the relay is disabled
+    template: validations.yaml
+    set:
+      global.gitlabRelay.enabled: false
+      env.ENABLE_OAUTH_V2_LOGIN: "false"
+    asserts:
+      - notFailedTemplate: {}
+
+  # --- listener Deployment ---
+  - it: runs the package launcher from the Enterprise image with no extra processes
+    template: gitlab-relay-deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: metadata.name
+          value: openhands-gitlab-relay
+      - equal:
+          path: spec.replicas
+          value: 2
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: ["python", "-m", "server.gitlab_relay"]
+      - notExists:
+          path: spec.template.spec.containers[0].args
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/openhands/enterprise-server:1.106.0
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - notExists:
+          path: spec.template.spec.initContainers
+
+  - it: uses the candidate image when image.tag is overridden
+    template: gitlab-relay-deployment.yaml
+    set:
+      image.tag: 0.0.0-candidate
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/openhands/enterprise-server:0.0.0-candidate
+
+  - it: keeps the pod off the host network and the Kubernetes API
+    template: gitlab-relay-deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.hostNetwork
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - notExists:
+          path: spec.template.spec.serviceAccountName
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+          value: false
+
+  - it: mounts the existing TLS Secret read-only and points the listener at it
+    template: gitlab-relay-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[0].secret.secretName
+          value: gitlab-relay-tls
+      - equal:
+          path: spec.template.spec.volumes[0].secret.items
+          value:
+            - key: tls.crt
+              path: tls.crt
+            - key: tls.key
+              path: tls.key
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: gitlab-relay-tls
+            mountPath: /etc/openhands/gitlab-relay-tls
+            readOnly: true
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_TLS_CERT_FILE")].value
+          value: /etc/openhands/gitlab-relay-tls/tls.crt
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_TLS_KEY_FILE")].value
+          value: /etc/openhands/gitlab-relay-tls/tls.key
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_LISTEN_PORT")].value
+          value: "8443"
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_LISTEN_HOST")]
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: https
+              containerPort: 8443
+              protocol: TCP
+
+  - it: uses TLS GET /health for liveness only
+    template: gitlab-relay-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value:
+            scheme: HTTPS
+            path: /health
+            port: https
+      - notExists:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.tcpSocket.port
+          value: https
+
+  - it: declares the direct listener on the relay and passes the launch settings
+    template: gitlab-relay-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_DIRECT_LISTENER")].value
+          value: "true"
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_ENABLED")].value
+          value: "true"
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_BASE_URL")].value
+          value: https://openhands-gitlab-relay.openhands.svc.cluster.local:443/api/git-relay/gitlab
+
+  - it: inherits the database and GitLab config but not unrelated app secrets
+    template: gitlab-relay-deployment.yaml
+    asserts:
+      - exists:
+          path: spec.template.spec.containers[0].env[?(@.name=="DB_HOST")]
+      - exists:
+          path: spec.template.spec.containers[0].env[?(@.name=="DB_PASS")]
+      - exists:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_APP_CLIENT_SECRET")]
+      - exists:
+          path: spec.template.spec.containers[0].env[?(@.name=="JWT_SECRET")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="KEYCLOAK_ADMIN_PASSWORD")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="LITE_LLM_API_KEY")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="OH_AGENT_SERVER_ENV")]
+
+  - it: gives the relay the runtime-api service key only as the existing Secret reference
+    template: gitlab-relay-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="SANDBOX_API_KEY")].valueFrom
+          value:
+            secretKeyRef:
+              name: sandbox-api-key
+              key: sandbox-api-key
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="SANDBOX_API_KEY")].value
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SANDBOX_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: sandbox-api-key
+                key: sandbox-api-key
+          count: 1
+      - exists:
+          path: spec.template.spec.containers[0].env[?(@.name=="SANDBOX_REMOTE_RUNTIME_API_URL")]
+
+  - it: keeps the service key even when inheritedEnv is narrowed
+    template: gitlab-relay-deployment.yaml
+    set:
+      global.gitlabRelay.inheritedEnv: [DB_HOST]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="SANDBOX_API_KEY")].valueFrom.secretKeyRef.name
+          value: sandbox-api-key
+      - exists:
+          path: spec.template.spec.containers[0].env[?(@.name=="SANDBOX_REMOTE_RUNTIME_API_URL")]
+
+  - it: refuses a plaintext service key on the relay
+    template: gitlab-relay-deployment.yaml
+    set:
+      env.SANDBOX_API_KEY: not-a-secret
+    asserts:
+      - failedTemplate:
+          errorPattern: "SANDBOX_API_KEY must come from a Secret"
+
+  - it: keeps the service key out of the sandbox env sent with each runtime request
+    template: deployment.yaml
+    set:
+      global.agentServerEnv.HTTPS_PROXY: http://proxy.corp.example:3128
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name=="OH_AGENT_SERVER_ENV")].value
+          pattern: SANDBOX_API_KEY
+
+  - it: rejects the service key in global.agentServerEnv
+    template: validations.yaml
+    set:
+      global.agentServerEnv.SANDBOX_API_KEY: leaked
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.agentServerEnv.SANDBOX_API_KEY is set"
+
+  - it: rejects the service key in the legacy agentServerEnv
+    template: validations.yaml
+    set:
+      agentServerEnv.SANDBOX_API_KEY: leaked
+    asserts:
+      - failedTemplate:
+          errorPattern: "agentServerEnv.SANDBOX_API_KEY is set"
+
+  - it: carries the operator's forward proxy env for relay egress
+    template: gitlab-relay-deployment.yaml
+    set:
+      env.HTTPS_PROXY: http://proxy.corp.example:3128
+      env.NO_PROXY: localhost,svc
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="HTTPS_PROXY")].value
+          value: http://proxy.corp.example:3128
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="NO_PROXY")].value
+          value: localhost,svc
+
+  - it: lets an env override replace a listener default without duplicating it
+    template: gitlab-relay-deployment.yaml
+    set:
+      env.GITLAB_RELAY_TLS_CERT_FILE: /custom/tls.crt
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_TLS_CERT_FILE")].value
+          value: /custom/tls.crt
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITLAB_RELAY_TLS_CERT_FILE
+            value: /custom/tls.crt
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITLAB_RELAY_TLS_CERT_FILE
+            value: /etc/openhands/gitlab-relay-tls/tls.crt
+
+  - it: drops a variable removed from inheritedEnv
+    template: gitlab-relay-deployment.yaml
+    set:
+      global.gitlabRelay.inheritedEnv: [DB_HOST]
+    asserts:
+      - exists:
+          path: spec.template.spec.containers[0].env[?(@.name=="DB_HOST")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="DB_PASS")]
+      - exists:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_DIRECT_LISTENER")]
+
+  # --- Service ---
+  - it: exposes the listener only as a ClusterIP Service on 443
+    template: gitlab-relay-service.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: openhands-gitlab-relay
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports
+          value:
+            - name: https
+              port: 443
+              protocol: TCP
+              targetPort: https
+      - equal:
+          path: spec.selector
+          value:
+            app: openhands-gitlab-relay
+
+  # --- NetworkPolicy on the relay ---
+  - it: admits only sandbox pods on the listener port
+    template: gitlab-relay-network-policy.yaml
+    asserts:
+      - equal:
+          path: spec.podSelector
+          value:
+            matchLabels:
+              app: openhands-gitlab-relay
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress]
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: openhands
+                  podSelector:
+                    matchExpressions:
+                      - key: runtime_id
+                        operator: Exists
+              ports:
+                - protocol: TCP
+                  port: 8443
+
+  - it: follows a dedicated sandbox namespace
+    template: gitlab-relay-network-policy.yaml
+    set:
+      runtime-api.sandbox_namespace: sandboxes
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].namespaceSelector.matchLabels
+          value:
+            kubernetes.io/metadata.name: sandboxes
+
+  # --- sandbox egress policy ---
+  - it: lets sandboxes reach the relay pods through the sandbox egress policy
+    template: sandbox-network-policy.yaml
+    set:
+      sandboxNetworkPolicy.enabled: true
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: openhands
+                podSelector:
+                  matchLabels:
+                    app: openhands-gitlab-relay
+            ports:
+              - protocol: TCP
+                port: 8443
+
+  # --- web/API launch side ---
+  - it: sets the launch-side relay env on the web/API pods once each
+    template: deployment.yaml
+    set:
+      global.gitlabRelay.enforcedOrgIds: [org-a, org-b]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_ENABLED")].value
+          value: "true"
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_DIRECT_LISTENER")].value
+          value: "true"
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_BASE_URL")].value
+          value: https://openhands-gitlab-relay.openhands.svc.cluster.local:443/api/git-relay/gitlab
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_ENFORCED_ORG_IDS")].value
+          value: org-a,org-b
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITLAB_RELAY_BASE_URL
+            value: https://openhands-gitlab-relay.openhands.svc.cluster.local:443/api/git-relay/gitlab
+          count: 1
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_TLS_KEY_FILE")]
+
+  - it: omits enforced org IDs when none are listed
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_ENFORCED_ORG_IDS")]
+
+  - it: adds the exact relay hostname to an existing sandbox NO_PROXY
+    template: deployment.yaml
+    set:
+      global.agentServerEnv.HTTPS_PROXY: http://proxy.corp.example:3128
+      global.agentServerEnv.NO_PROXY: localhost,svc
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="OH_AGENT_SERVER_ENV")].value
+          value: '{"GIT_SSL_CAINFO":"/etc/openhands/ca-bundle/ca-bundle.crt","HTTPS_PROXY":"http://proxy.corp.example:3128","NO_PROXY":"localhost,svc,openhands-gitlab-relay.openhands.svc.cluster.local"}'
+
+  - it: sets NO_PROXY to the relay hostname when a proxy has no NO_PROXY
+    template: deployment.yaml
+    set:
+      global.agentServerEnv.https_proxy: http://proxy.corp.example:3128
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="OH_AGENT_SERVER_ENV")].value
+          value: '{"GIT_SSL_CAINFO":"/etc/openhands/ca-bundle/ca-bundle.crt","NO_PROXY":"openhands-gitlab-relay.openhands.svc.cluster.local","https_proxy":"http://proxy.corp.example:3128"}'
+
+  - it: does not repeat a hostname NO_PROXY already lists
+    template: deployment.yaml
+    set:
+      global.agentServerEnv.HTTPS_PROXY: http://proxy.corp.example:3128
+      global.agentServerEnv.NO_PROXY: openhands-gitlab-relay.openhands.svc.cluster.local, localhost
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="OH_AGENT_SERVER_ENV")].value
+          value: '{"GIT_SSL_CAINFO":"/etc/openhands/ca-bundle/ca-bundle.crt","HTTPS_PROXY":"http://proxy.corp.example:3128","NO_PROXY":"openhands-gitlab-relay.openhands.svc.cluster.local, localhost"}'
+
+  - it: leaves sandbox env alone when no proxy is configured
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="OH_AGENT_SERVER_ENV")].value
+          value: '{"GIT_SSL_CAINFO":"/etc/openhands/ca-bundle/ca-bundle.crt"}'
+
+  # --- validations ---
+  - it: passes validation when fully configured
+    template: validations.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: accepts a base URL without an explicit port
+    template: validations.yaml
+    set:
+      global.gitlabRelay.baseUrl: https://openhands-gitlab-relay.openhands.svc/api/git-relay/gitlab
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: rejects the relay without the Enterprise server
+    template: validations.yaml
+    set:
+      enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.gitlabRelay.enabled requires enabled=true"
+
+  - it: rejects the relay without GitLab
+    template: validations.yaml
+    set:
+      gitlab.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "requires gitlab.enabled=true"
+
+  - it: rejects the relay when sandboxes run in another cluster
+    template: validations.yaml
+    set:
+      runtime-api.runtimeInSameCluster: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "runtime-api.runtimeInSameCluster=true"
+
+  - it: rejects the relay without runtime-api pod identity
+    template: validations.yaml
+    set:
+      runtime-api.podIdentity.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "runtime-api.podIdentity.enabled=true"
+
+  - it: rejects the relay without a TLS Secret
+    template: validations.yaml
+    set:
+      global.gitlabRelay.tls.existingSecret: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "tls.existingSecret is empty"
+
+  - it: rejects a public or arbitrary hostname
+    template: validations.yaml
+    set:
+      global.gitlabRelay.baseUrl: https://relay.example.com/api/git-relay/gitlab
+    asserts:
+      - failedTemplate:
+          errorPattern: "baseUrl .* must be the relay Service's in-cluster HTTPS URL"
+
+  - it: rejects the Service name in another namespace
+    template: validations.yaml
+    set:
+      global.gitlabRelay.baseUrl: https://openhands-gitlab-relay.other.svc.cluster.local/api/git-relay/gitlab
+    asserts:
+      - failedTemplate:
+          errorPattern: "baseUrl .* must be the relay Service's in-cluster HTTPS URL"
+
+  - it: rejects a port other than the Service port
+    template: validations.yaml
+    set:
+      global.gitlabRelay.baseUrl: https://openhands-gitlab-relay.openhands.svc.cluster.local:8443/api/git-relay/gitlab
+    asserts:
+      - failedTemplate:
+          errorPattern: "baseUrl .* must be the relay Service's in-cluster HTTPS URL"
+
+  - it: rejects a different path
+    template: validations.yaml
+    set:
+      global.gitlabRelay.baseUrl: https://openhands-gitlab-relay.openhands.svc.cluster.local/api/git-relay
+    asserts:
+      - failedTemplate:
+          errorPattern: "baseUrl .* must be the relay Service's in-cluster HTTPS URL"
+
+  - it: rejects an empty sandbox pod selector
+    template: validations.yaml
+    set:
+      global.gitlabRelay.sandboxPodSelector.matchExpressions: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "sandboxPodSelector is empty"
+
+  - it: rejects the relay when sandboxes get no CA bundle mount
+    template: validations.yaml
+    set:
+      runtime-api.env.ADDITIONAL_CONFIGMAPS: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "runtime-api.env.ADDITIONAL_CONFIGMAPS"
+
+  - it: rejects the relay when sandbox git does not trust the CA bundle
+    template: validations.yaml
+    set:
+      global.agentServerEnv.GIT_SSL_CAINFO: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.agentServerEnv.GIT_SSL_CAINFO"

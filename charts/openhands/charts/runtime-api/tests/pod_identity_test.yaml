@@ -1,0 +1,62 @@
+suite: pod identity
+templates:
+  - templates/clusterrole.yaml
+  - templates/deployment.yaml
+set:
+  runtimeInSameCluster: true
+  serviceAccount.createRBAC: true
+tests:
+  - it: grants no ReplicaSet access by default
+    template: templates/clusterrole.yaml
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["apps"]
+            resources: ["replicasets"]
+            verbs: ["get"]
+
+  - it: grants read-only ReplicaSet access when enabled
+    template: templates/clusterrole.yaml
+    set:
+      podIdentity.enabled: true
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["apps"]
+            resources: ["replicasets"]
+            verbs: ["get"]
+
+  - it: sets no POD_IDENTITY_ENABLED by default
+    template: templates/deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="POD_IDENTITY_ENABLED")]
+
+  - it: sets POD_IDENTITY_ENABLED when enabled
+    template: templates/deployment.yaml
+    set:
+      podIdentity.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="POD_IDENTITY_ENABLED")].value
+          value: "true"
+
+  - it: lets an explicit env value win without a duplicate
+    template: templates/deployment.yaml
+    set:
+      podIdentity.enabled: true
+      env.POD_IDENTITY_ENABLED: "false"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POD_IDENTITY_ENABLED
+            value: "false"
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POD_IDENTITY_ENABLED
+            value: "true"
