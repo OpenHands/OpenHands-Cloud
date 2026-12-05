@@ -210,11 +210,18 @@ other remotes keep their default trust.
 
 Upgrading a relay configuration that set `global.agentServerEnv.GIT_SSL_CAINFO`:
 set `global.gitlabRelay.sandboxCAFile` to the same path, then remove
-`GIT_SSL_CAINFO` unless every git remote in your sandboxes needs that bundle.
-Git lets `GIT_SSL_CAINFO` override the scoped setting, so rendering fails when
-a sandbox-wide value (`global.agentServerEnv`, `agentServerEnv` or
-`env.OH_AGENT_SERVER_ENV`) differs from `sandboxCAFile`. The same path is
-accepted. With the relay disabled, `GIT_SSL_CAINFO` is not checked.
+`GIT_SSL_CAINFO`. Git lets `GIT_SSL_CAINFO` override the scoped setting, so
+rendering fails when an effective sandbox `GIT_SSL_CAINFO` differs from the
+effective relay CA (`env.GITLAB_RELAY_SANDBOX_CA_FILE` when set, otherwise
+`sandboxCAFile`; it must be a literal absolute path). Two values are checked:
+the app's sandbox env after its merge (`env.OH_AGENT_SERVER_ENV` <
+`global.agentServerEnv` < `agentServerEnv`), so a shadowed value is ignored;
+and `global.agentServerEnv`, which runtime-api copies into the warm-runtime env
+even where `agentServerEnv` shadows it for the app.
+
+Operator override: setting `GIT_SSL_CAINFO` to the same path as the relay CA
+is accepted, and makes git use that bundle for every HTTPS remote in sandboxes,
+not only the relay. With the relay disabled, `GIT_SSL_CAINFO` is not checked.
 
 The relay uses the app's effective `RUNTIME=remote` and requires native
 OAuth. The chart defaults to `env.ENABLE_OAUTH_V2_LOGIN: "true"`.

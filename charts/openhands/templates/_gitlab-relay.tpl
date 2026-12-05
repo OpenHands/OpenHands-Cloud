@@ -131,20 +131,29 @@ filtered from), so .Values.env site overrides are what gets validated.
 {{- if not (dig "env" "ADDITIONAL_CONFIGMAPS" "" $runtimeApi) -}}
 {{- fail "global.gitlabRelay.enabled requires runtime-api.env.ADDITIONAL_CONFIGMAPS to mount a CA bundle ConfigMap holding the relay certificate's issuing CA into sandboxes (for example \"openhands-ca-bundle:/etc/openhands/ca-bundle\"). The ConfigMap must exist in the sandbox namespace." -}}
 {{- end -}}
-{{- $caFile := toString ($relay.sandboxCAFile | default "") -}}
-{{- if not (regexMatch "^/[^[:space:][:cntrl:]]+$" $caFile) -}}
-{{- fail "global.gitlabRelay.enabled requires global.gitlabRelay.sandboxCAFile: the absolute path, inside sandboxes, of the mounted CA bundle file holding the relay certificate's issuing CA (for example /etc/openhands/ca-bundle/ca-bundle.crt). Git applies it to the relay URL only." -}}
+{{- /* The CA the server applies: the app's deduplicated
+       GITLAB_RELAY_SANDBOX_CA_FILE ($appEnv above), so an
+       env.GITLAB_RELAY_SANDBOX_CA_FILE override is what gets checked. */ -}}
+{{- $caEntry := get $appEnv "GITLAB_RELAY_SANDBOX_CA_FILE" | default dict -}}
+{{- $caFile := toString (get $caEntry "value" | default "") -}}
+{{- if or (hasKey $caEntry "valueFrom") (not (regexMatch "^/[^[:space:][:cntrl:]]+$" $caFile)) -}}
+{{- fail "global.gitlabRelay.enabled requires global.gitlabRelay.sandboxCAFile (or env.GITLAB_RELAY_SANDBOX_CA_FILE, which overrides it) to be a literal absolute path, inside sandboxes, of the mounted CA bundle file holding the relay certificate's issuing CA (for example /etc/openhands/ca-bundle/ca-bundle.crt). Git applies it to the relay URL only." -}}
 {{- end -}}
-{{- /* Git lets GIT_SSL_CAINFO override every http.<url>.sslCAInfo, so a
-       sandbox-wide value that differs would silently replace the relay's
-       scoped CA. The same path is harmless and left alone. */ -}}
-{{- $legacyCA := dict "global.agentServerEnv" (dig "agentServerEnv" "GIT_SSL_CAINFO" "" (.Values.global | default dict)) "agentServerEnv" (dig "GIT_SSL_CAINFO" "" (.Values.agentServerEnv | default dict)) -}}
-{{- with (get (.Values.env | default dict) "OH_AGENT_SERVER_ENV") -}}
-{{- $_ := set $legacyCA "env.OH_AGENT_SERVER_ENV" (get (mustFromJson (toString .)) "GIT_SSL_CAINFO" | default "") -}}
+{{- /* Git lets GIT_SSL_CAINFO override every http.<url>.sslCAInfo. Compare the
+       values sandboxes actually get: the app's rendered OH_AGENT_SERVER_ENV
+       (env.OH_AGENT_SERVER_ENV < global.agentServerEnv < agentServerEnv, so a
+       shadowed value is ignored) and the warm-runtime env, which runtime-api
+       mirrors from global.agentServerEnv even where agentServerEnv shadows it
+       for the app. The same path as the server CA is an operator override:
+       git then uses that bundle for every remote. */ -}}
+{{- $appSandboxCA := "" -}}
+{{- with (get (get $appEnv "OH_AGENT_SERVER_ENV" | default dict) "value") -}}
+{{- $appSandboxCA = toString (get (mustFromJson (toString .)) "GIT_SSL_CAINFO" | default "") -}}
 {{- end -}}
-{{- range $source, $value := $legacyCA -}}
-{{- if and $value (ne (toString $value) $caFile) -}}
-{{- fail (printf "%s.GIT_SSL_CAINFO (%q) applies to every sandbox git remote and would override global.gitlabRelay.sandboxCAFile (%q), which git applies to the relay URL only. To migrate, set global.gitlabRelay.sandboxCAFile to the relay CA bundle path and remove GIT_SSL_CAINFO from %s. If every remote must use one bundle, set both to the same path." $source (toString $value) $caFile $source) -}}
+{{- $warmSandboxCA := toString (dig "agentServerEnv" "GIT_SSL_CAINFO" "" (.Values.global | default dict)) -}}
+{{- range $source, $value := dict "the app's effective sandbox env" $appSandboxCA "the warm-runtime env from global.agentServerEnv" $warmSandboxCA -}}
+{{- if and $value (ne $value $caFile) -}}
+{{- fail (printf "GIT_SSL_CAINFO in %s is %q and would override the relay CA %q (the effective GITLAB_RELAY_SANDBOX_CA_FILE), which git applies to the relay URL only. To migrate, remove GIT_SSL_CAINFO from agentServerEnv, global.agentServerEnv and env.OH_AGENT_SERVER_ENV and keep the path in global.gitlabRelay.sandboxCAFile. To make every sandbox remote use that bundle (an operator override), set GIT_SSL_CAINFO to the same path." $source $value $caFile) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

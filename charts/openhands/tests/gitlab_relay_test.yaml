@@ -614,7 +614,7 @@ tests:
       global.agentServerEnv.GIT_SSL_CAINFO: /etc/ssl/corp.crt
     asserts:
       - failedTemplate:
-          errorPattern: "global.agentServerEnv.GIT_SSL_CAINFO .* would override global.gitlabRelay.sandboxCAFile"
+          errorPattern: "GIT_SSL_CAINFO in the app's effective sandbox env is .* would override the relay CA .*To migrate"
 
   - it: rejects a different GIT_SSL_CAINFO in the legacy agentServerEnv
     template: validations.yaml
@@ -622,15 +622,87 @@ tests:
       agentServerEnv.GIT_SSL_CAINFO: /etc/ssl/corp.crt
     asserts:
       - failedTemplate:
-          errorPattern: "agentServerEnv.GIT_SSL_CAINFO .* would override"
+          errorPattern: "GIT_SSL_CAINFO in the app's effective sandbox env is .* would override"
 
-  - it: rejects a different GIT_SSL_CAINFO in env.OH_AGENT_SERVER_ENV
+  - it: rejects a different unshadowed GIT_SSL_CAINFO in env.OH_AGENT_SERVER_ENV
     template: validations.yaml
     set:
       env.OH_AGENT_SERVER_ENV: '{"GIT_SSL_CAINFO":"/etc/ssl/corp.crt"}'
     asserts:
       - failedTemplate:
-          errorPattern: "env.OH_AGENT_SERVER_ENV.GIT_SSL_CAINFO .* would override"
+          errorPattern: "GIT_SSL_CAINFO in the app's effective sandbox env is .* would override"
+
+  # --- effective-value precedence ---
+  - it: ignores an env.OH_AGENT_SERVER_ENV value shadowed by global.agentServerEnv
+    template: validations.yaml
+    set:
+      env.OH_AGENT_SERVER_ENV: '{"GIT_SSL_CAINFO":"/etc/ssl/corp.crt"}'
+      global.agentServerEnv.GIT_SSL_CAINFO: /etc/openhands/ca-bundle/ca-bundle.crt
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: ignores an env.OH_AGENT_SERVER_ENV value shadowed by agentServerEnv
+    template: validations.yaml
+    set:
+      env.OH_AGENT_SERVER_ENV: '{"GIT_SSL_CAINFO":"/etc/ssl/corp.crt"}'
+      agentServerEnv.GIT_SSL_CAINFO: /etc/openhands/ca-bundle/ca-bundle.crt
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: still checks a global value that agentServerEnv shadows only for the app
+    template: validations.yaml
+    set:
+      global.agentServerEnv.GIT_SSL_CAINFO: /etc/ssl/corp.crt
+      agentServerEnv.GIT_SSL_CAINFO: /etc/openhands/ca-bundle/ca-bundle.crt
+    asserts:
+      - failedTemplate:
+          errorPattern: "GIT_SSL_CAINFO in the warm-runtime env from global.agentServerEnv is"
+
+  - it: rejects agentServerEnv overriding a matching global value for the app
+    template: validations.yaml
+    set:
+      global.agentServerEnv.GIT_SSL_CAINFO: /etc/openhands/ca-bundle/ca-bundle.crt
+      agentServerEnv.GIT_SSL_CAINFO: /etc/ssl/corp.crt
+    asserts:
+      - failedTemplate:
+          errorPattern: "GIT_SSL_CAINFO in the app's effective sandbox env is"
+
+  - it: compares against the env-overridden server CA
+    template: validations.yaml
+    set:
+      env.GITLAB_RELAY_SANDBOX_CA_FILE: /custom/relay-ca.crt
+      global.agentServerEnv.GIT_SSL_CAINFO: /custom/relay-ca.crt
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: rejects GIT_SSL_CAINFO matching only the declared, overridden CA file
+    template: validations.yaml
+    set:
+      env.GITLAB_RELAY_SANDBOX_CA_FILE: /custom/relay-ca.crt
+      global.agentServerEnv.GIT_SSL_CAINFO: /etc/openhands/ca-bundle/ca-bundle.crt
+    asserts:
+      - failedTemplate:
+          errorPattern: "would override the relay CA \"/custom/relay-ca.crt\""
+
+  - it: rejects a relative env-overridden server CA
+    template: validations.yaml
+    set:
+      env.GITLAB_RELAY_SANDBOX_CA_FILE: relay-ca.crt
+    asserts:
+      - failedTemplate:
+          errorPattern: "requires global.gitlabRelay.sandboxCAFile"
+
+  - it: accepts an env-overridden server CA with an empty declared value
+    template: validations.yaml
+    set:
+      global.gitlabRelay.sandboxCAFile: ""
+      env.GITLAB_RELAY_SANDBOX_CA_FILE: /custom/relay-ca.crt
+    asserts:
+      - hasDocuments:
+          count: 0
 
   - it: accepts a sandbox-wide GIT_SSL_CAINFO equal to the sandbox CA file
     template: validations.yaml
