@@ -19,7 +19,7 @@ set:
   global.gitlabRelay.enabled: true
   global.gitlabRelay.baseUrl: https://openhands-gitlab-relay.openhands.svc.cluster.local:443/api/git-relay/gitlab
   global.gitlabRelay.tls.existingSecret: gitlab-relay-tls
-  global.agentServerEnv.GIT_SSL_CAINFO: /etc/openhands/ca-bundle/ca-bundle.crt
+  global.gitlabRelay.sandboxCAFile: /etc/openhands/ca-bundle/ca-bundle.crt
   runtime-api.podIdentity.enabled: true
   runtime-api.env.ADDITIONAL_CONFIGMAPS: openhands-ca-bundle:/etc/openhands/ca-bundle
 tests:
@@ -459,7 +459,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].env[?(@.name=="OH_AGENT_SERVER_ENV")].value
-          value: '{"GIT_SSL_CAINFO":"/etc/openhands/ca-bundle/ca-bundle.crt","HTTPS_PROXY":"http://proxy.corp.example:3128","NO_PROXY":"localhost,svc,openhands-gitlab-relay.openhands.svc.cluster.local"}'
+          value: '{"HTTPS_PROXY":"http://proxy.corp.example:3128","NO_PROXY":"localhost,svc,openhands-gitlab-relay.openhands.svc.cluster.local"}'
 
   - it: sets NO_PROXY to the relay hostname when a proxy has no NO_PROXY
     template: deployment.yaml
@@ -468,7 +468,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].env[?(@.name=="OH_AGENT_SERVER_ENV")].value
-          value: '{"GIT_SSL_CAINFO":"/etc/openhands/ca-bundle/ca-bundle.crt","NO_PROXY":"openhands-gitlab-relay.openhands.svc.cluster.local","https_proxy":"http://proxy.corp.example:3128"}'
+          value: '{"NO_PROXY":"openhands-gitlab-relay.openhands.svc.cluster.local","https_proxy":"http://proxy.corp.example:3128"}'
 
   - it: does not repeat a hostname NO_PROXY already lists
     template: deployment.yaml
@@ -478,14 +478,16 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].env[?(@.name=="OH_AGENT_SERVER_ENV")].value
-          value: '{"GIT_SSL_CAINFO":"/etc/openhands/ca-bundle/ca-bundle.crt","HTTPS_PROXY":"http://proxy.corp.example:3128","NO_PROXY":"openhands-gitlab-relay.openhands.svc.cluster.local, localhost"}'
+          value: '{"HTTPS_PROXY":"http://proxy.corp.example:3128","NO_PROXY":"openhands-gitlab-relay.openhands.svc.cluster.local, localhost"}'
 
   - it: leaves sandbox env alone when no proxy is configured
     template: deployment.yaml
+    set:
+      global.agentServerEnv.EXAMPLE_FLAG: "1"
     asserts:
       - equal:
           path: spec.template.spec.containers[0].env[?(@.name=="OH_AGENT_SERVER_ENV")].value
-          value: '{"GIT_SSL_CAINFO":"/etc/openhands/ca-bundle/ca-bundle.crt"}'
+          value: '{"EXAMPLE_FLAG":"1"}'
 
   # --- validations ---
   - it: passes validation when fully configured
@@ -590,10 +592,77 @@ tests:
       - failedTemplate:
           errorPattern: "runtime-api.env.ADDITIONAL_CONFIGMAPS"
 
-  - it: rejects the relay when sandbox git does not trust the CA bundle
+  - it: rejects the relay without a sandbox CA file
     template: validations.yaml
     set:
-      global.agentServerEnv.GIT_SSL_CAINFO: ""
+      global.gitlabRelay.sandboxCAFile: ""
     asserts:
       - failedTemplate:
-          errorPattern: "global.agentServerEnv.GIT_SSL_CAINFO"
+          errorPattern: "requires global.gitlabRelay.sandboxCAFile"
+
+  - it: rejects a relative sandbox CA file
+    template: validations.yaml
+    set:
+      global.gitlabRelay.sandboxCAFile: ca-bundle/ca-bundle.crt
+    asserts:
+      - failedTemplate:
+          errorPattern: "requires global.gitlabRelay.sandboxCAFile"
+
+  - it: rejects a different sandbox-wide GIT_SSL_CAINFO with migration steps
+    template: validations.yaml
+    set:
+      global.agentServerEnv.GIT_SSL_CAINFO: /etc/ssl/corp.crt
+    asserts:
+      - failedTemplate:
+          errorPattern: "global.agentServerEnv.GIT_SSL_CAINFO .* would override global.gitlabRelay.sandboxCAFile"
+
+  - it: rejects a different GIT_SSL_CAINFO in the legacy agentServerEnv
+    template: validations.yaml
+    set:
+      agentServerEnv.GIT_SSL_CAINFO: /etc/ssl/corp.crt
+    asserts:
+      - failedTemplate:
+          errorPattern: "agentServerEnv.GIT_SSL_CAINFO .* would override"
+
+  - it: rejects a different GIT_SSL_CAINFO in env.OH_AGENT_SERVER_ENV
+    template: validations.yaml
+    set:
+      env.OH_AGENT_SERVER_ENV: '{"GIT_SSL_CAINFO":"/etc/ssl/corp.crt"}'
+    asserts:
+      - failedTemplate:
+          errorPattern: "env.OH_AGENT_SERVER_ENV.GIT_SSL_CAINFO .* would override"
+
+  - it: accepts a sandbox-wide GIT_SSL_CAINFO equal to the sandbox CA file
+    template: validations.yaml
+    set:
+      global.agentServerEnv.GIT_SSL_CAINFO: /etc/openhands/ca-bundle/ca-bundle.crt
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: passes the sandbox CA file to the web/API pods once
+    template: deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITLAB_RELAY_SANDBOX_CA_FILE
+            value: /etc/openhands/ca-bundle/ca-bundle.crt
+          count: 1
+
+  - it: lets env override the sandbox CA file without duplicating it
+    template: deployment.yaml
+    set:
+      env.GITLAB_RELAY_SANDBOX_CA_FILE: /custom/relay-ca.crt
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITLAB_RELAY_SANDBOX_CA_FILE
+            value: /custom/relay-ca.crt
+          count: 1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITLAB_RELAY_SANDBOX_CA_FILE
+            value: /etc/openhands/ca-bundle/ca-bundle.crt

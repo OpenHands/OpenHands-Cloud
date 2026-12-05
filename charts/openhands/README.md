@@ -200,8 +200,21 @@ What the chart renders:
 Rendering fails unless GitLab is enabled, runtime-api runs in this cluster with
 `runtime-api.podIdentity.enabled`, `baseUrl` is the relay Service's in-cluster
 HTTPS URL ending in `/api/git-relay/gitlab`, the TLS Secret is named, and
-sandboxes mount a CA bundle (`runtime-api.env.ADDITIONAL_CONFIGMAPS`) that git
-uses (`global.agentServerEnv.GIT_SSL_CAINFO`).
+sandboxes mount a CA bundle (`runtime-api.env.ADDITIONAL_CONFIGMAPS`, from a
+ConfigMap that must exist in the sandbox namespace) whose file
+`global.gitlabRelay.sandboxCAFile` names by absolute path. The app receives
+that path as `GITLAB_RELAY_SANDBOX_CA_FILE`, and each brokered sandbox sets it
+as `http.<relay repository URL>.sslCAInfo` before its first clone, fetch or
+push (again on owner resume). Only git traffic to the relay uses that CA;
+other remotes keep their default trust.
+
+Upgrading a relay configuration that set `global.agentServerEnv.GIT_SSL_CAINFO`:
+set `global.gitlabRelay.sandboxCAFile` to the same path, then remove
+`GIT_SSL_CAINFO` unless every git remote in your sandboxes needs that bundle.
+Git lets `GIT_SSL_CAINFO` override the scoped setting, so rendering fails when
+a sandbox-wide value (`global.agentServerEnv`, `agentServerEnv` or
+`env.OH_AGENT_SERVER_ENV`) differs from `sandboxCAFile`. The same path is
+accepted. With the relay disabled, `GIT_SSL_CAINFO` is not checked.
 
 The relay uses the app's effective `RUNTIME=remote` and requires native
 OAuth. The chart defaults to `env.ENABLE_OAUTH_V2_LOGIN: "true"`.

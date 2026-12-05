@@ -298,6 +298,10 @@
   value: {{ $gitlabRelay.baseUrl | quote }}
 - name: GITLAB_RELAY_DIRECT_LISTENER
   value: "true"
+{{- with $gitlabRelay.sandboxCAFile }}
+- name: GITLAB_RELAY_SANDBOX_CA_FILE
+  value: {{ . | quote }}
+{{- end }}
 {{- with $gitlabRelay.enforcedOrgIds }}
 - name: GITLAB_RELAY_ENFORCED_ORG_IDS
   value: {{ join "," . | quote }}

@@ -33,13 +33,15 @@ caBundle:
     <PEM of the CA that issued the relay certificate>
 
 global:
-  agentServerEnv:
-    # git in the sandbox verifies the relay certificate against this file.
-    GIT_SSL_CAINFO: /etc/openhands/ca-bundle/ca-bundle.crt
-    # Keep any proxy settings you already have here. When a proxy is set, the
-    # chart appends the exact relay hostname to NO_PROXY for sandboxes only.
+  # agentServerEnv: keep any proxy settings you already have there. When a
+  # proxy is set, the chart appends the exact relay hostname to NO_PROXY for
+  # sandboxes only. Do not set GIT_SSL_CAINFO there for the relay: git lets it
+  # override the relay-scoped CA below, for every remote.
   gitlabRelay:
     enabled: true
+    # git in the sandbox verifies the relay certificate against this file (a
+    # path under the ADDITIONAL_CONFIGMAPS mount above), for the relay URL only.
+    sandboxCAFile: /etc/openhands/ca-bundle/ca-bundle.crt
     baseUrl: https://openhands-gitlab-relay.<namespace>.svc.cluster.local:443/api/git-relay/gitlab
     tls:
       existingSecret: <gitlab-relay-tls>

@@ -74,3 +74,26 @@ tests:
               - protocol: TCP
                 port: 8443
           any: true
+  - it: sets no GITLAB_RELAY_SANDBOX_CA_FILE with the relay off
+    template: deployment.yaml
+    set:
+      gitlab.enabled: true
+      global.gitlabRelay.sandboxCAFile: /etc/openhands/ca-bundle/ca-bundle.crt
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_SANDBOX_CA_FILE")]
+  - it: leaves an operator GIT_SSL_CAINFO alone with the relay off
+    template: validations.yaml
+    set:
+      global.agentServerEnv.GIT_SSL_CAINFO: /etc/ssl/corp.crt
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: keeps an operator GIT_SSL_CAINFO in the sandbox env with the relay off
+    template: deployment.yaml
+    set:
+      global.agentServerEnv.GIT_SSL_CAINFO: /etc/ssl/corp.crt
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="OH_AGENT_SERVER_ENV")].value
+          value: '{"GIT_SSL_CAINFO":"/etc/ssl/corp.crt"}'

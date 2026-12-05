@@ -1757,6 +1757,14 @@ global:
     # Service. Sandboxes bypass a configured forward proxy for exactly this
     # hostname. The app and the relay both receive it as GITLAB_RELAY_BASE_URL.
     baseUrl: ""
+    # Absolute path, inside each sandbox, of the CA bundle file git uses to
+    # verify the relay certificate, for example
+    # /etc/openhands/ca-bundle/ca-bundle.crt. Git applies it to the relay
+    # repository URL only (http.<relay URL>.sslCAInfo); other remotes keep their
+    # default trust. The file comes from the CA ConfigMap runtime-api mounts
+    # into sandboxes (runtime-api.env.ADDITIONAL_CONFIGMAPS), which must exist
+    # in the sandbox namespace. Passed to the app as GITLAB_RELAY_SANDBOX_CA_FILE.
+    sandboxCAFile: ""
     tls:
       # Existing kubernetes.io/tls Secret (tls.crt, tls.key) in the release
       # namespace. Its certificate must cover the baseUrl hostname. The key is

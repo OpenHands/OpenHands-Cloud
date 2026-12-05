@@ -131,8 +131,21 @@ filtered from), so .Values.env site overrides are what gets validated.
 {{- if not (dig "env" "ADDITIONAL_CONFIGMAPS" "" $runtimeApi) -}}
 {{- fail "global.gitlabRelay.enabled requires runtime-api.env.ADDITIONAL_CONFIGMAPS to mount a CA bundle ConfigMap holding the relay certificate's issuing CA into sandboxes (for example \"openhands-ca-bundle:/etc/openhands/ca-bundle\"). The ConfigMap must exist in the sandbox namespace." -}}
 {{- end -}}
-{{- if not (dig "agentServerEnv" "GIT_SSL_CAINFO" "" (.Values.global | default dict)) -}}
-{{- fail "global.gitlabRelay.enabled requires global.agentServerEnv.GIT_SSL_CAINFO to point git in the sandbox at the mounted CA bundle (for example /etc/openhands/ca-bundle/ca-bundle.crt)." -}}
+{{- $caFile := toString ($relay.sandboxCAFile | default "") -}}
+{{- if not (regexMatch "^/[^[:space:][:cntrl:]]+$" $caFile) -}}
+{{- fail "global.gitlabRelay.enabled requires global.gitlabRelay.sandboxCAFile: the absolute path, inside sandboxes, of the mounted CA bundle file holding the relay certificate's issuing CA (for example /etc/openhands/ca-bundle/ca-bundle.crt). Git applies it to the relay URL only." -}}
+{{- end -}}
+{{- /* Git lets GIT_SSL_CAINFO override every http.<url>.sslCAInfo, so a
+       sandbox-wide value that differs would silently replace the relay's
+       scoped CA. The same path is harmless and left alone. */ -}}
+{{- $legacyCA := dict "global.agentServerEnv" (dig "agentServerEnv" "GIT_SSL_CAINFO" "" (.Values.global | default dict)) "agentServerEnv" (dig "GIT_SSL_CAINFO" "" (.Values.agentServerEnv | default dict)) -}}
+{{- with (get (.Values.env | default dict) "OH_AGENT_SERVER_ENV") -}}
+{{- $_ := set $legacyCA "env.OH_AGENT_SERVER_ENV" (get (mustFromJson (toString .)) "GIT_SSL_CAINFO" | default "") -}}
+{{- end -}}
+{{- range $source, $value := $legacyCA -}}
+{{- if and $value (ne (toString $value) $caFile) -}}
+{{- fail (printf "%s.GIT_SSL_CAINFO (%q) applies to every sandbox git remote and would override global.gitlabRelay.sandboxCAFile (%q), which git applies to the relay URL only. To migrate, set global.gitlabRelay.sandboxCAFile to the relay CA bundle path and remove GIT_SSL_CAINFO from %s. If every remote must use one bundle, set both to the same path." $source (toString $value) $caFile $source) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
