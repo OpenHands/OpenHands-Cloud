@@ -125,6 +125,57 @@
         "apiHostname": { "type": "string" }
       }
     },
+    "secretProxy": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "controlToken": {
+          "type": "object",
+          "properties": {
+            "existingSecret": { "type": "string" },
+            "key": { "type": "string", "minLength": 1 }
+          }
+        },
+        "ironProxy": {
+          "type": "object",
+          "properties": {
+            "image": {
+              "type": "object",
+              "properties": {
+                "repository": { "type": "string" },
+                "tag": { "type": "string" },
+                "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+              }
+            },
+            "replicas": { "type": "integer", "minimum": 1 },
+            "controlPlaneUrl": { "type": "string" },
+            "pollInterval": { "type": "string" },
+            "dnsProxyIP": { "type": "string" },
+            "ca": {
+              "type": "object",
+              "properties": {
+                "existingSecret": { "type": "string" },
+                "certKey": { "type": "string", "minLength": 1 },
+                "keyKey": { "type": "string", "minLength": 1 },
+                "mountPath": { "type": "string", "minLength": 1 }
+              }
+            },
+            "tunnelPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "httpPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "args": { "type": "array", "items": { "type": "string" } },
+            "env": { "type": "object" }
+          }
+        },
+        "networkPolicy": {
+          "type": "object",
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "sandbox": {
+          "type": "object",
+          "properties": { "egressGroup": { "type": "string" } }
+        }
+      }
+    },
     "sandboxNetworkPolicy": {
       "type": "object",
       "definitions": {
