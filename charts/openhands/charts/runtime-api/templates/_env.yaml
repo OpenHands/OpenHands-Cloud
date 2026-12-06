@@ -27,6 +27,10 @@
   value: {{ $strings | toJson | quote }}
 {{- end }}
 {{- end }}
+{{- if and .Values.podIdentity.enabled (not (hasKey .Values.env "POD_IDENTITY_ENABLED")) }}
+- name: POD_IDENTITY_ENABLED
+  value: "true"
+{{- end }}
 - name: RUNTIME_IDLE_SECONDS
   value: {{ .Values.cleanup.idle_seconds | default 1200 | quote }}
 - name: RUNTIME_DEAD_SECONDS

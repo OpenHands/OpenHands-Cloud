@@ -166,6 +166,100 @@ Retention**, defaulting to 3 days. See
 [ClickHouse diagnostic log retention](../../docs/clickhouse-diagnostic-log-retention.md)
 for cleanup commands and support-bundle details.
 
+### GitLab HTTPS relay
+
+Off by default. With `global.gitlabRelay.enabled: true`, the chart runs a
+dedicated relay Deployment (`openhands-gitlab-relay`) from the Enterprise image
+with `python -m server.gitlab_relay`. Sandboxes reach it directly over TLS
+through a ClusterIP Service on port 443, so the relay sees each sandbox's own
+pod IP. No Ingress routes to it. See `examples/gitlab-relay.yaml`.
+
+What the chart renders:
+
+- The relay Deployment. It terminates TLS with an existing `kubernetes.io/tls`
+  Secret (`global.gitlabRelay.tls.existingSecret`), mounted read-only on the
+  relay pods only. It inherits only the app env listed in
+  `global.gitlabRelay.inheritedEnv` plus `GITLAB_RELAY_*`, `RUNTIME`, the
+  app's native OAuth flags, `SANDBOX_REMOTE_RUNTIME_API_URL`, and
+  `SANDBOX_API_KEY` from the existing
+  `sandbox-api-key` Secret (for pod identity calls to runtime-api; rendering
+  fails if that key would be a literal or would reach sandbox env), runs no migrations,
+  init containers or periodic jobs, and mounts no Kubernetes API token.
+  `/health` (HTTPS) is its liveness probe.
+- `GITLAB_RELAY_ENABLED`, `GITLAB_RELAY_BASE_URL`,
+  `GITLAB_RELAY_DIRECT_LISTENER=true` and, when listed,
+  `GITLAB_RELAY_ENFORCED_ORG_IDS` on the web/API pods and the relay.
+- A NetworkPolicy that admits only sandbox pods
+  (`global.gitlabRelay.sandboxPodSelector` in the sandbox namespace) on the
+  listener port, and an egress rule to the relay in the sandbox policy when
+  `sandboxNetworkPolicy.enabled` is true.
+- When the sandbox env (`global.agentServerEnv`) sets a forward proxy, the
+  exact relay hostname appended to its `NO_PROXY` (existing entries kept), on
+  the app's `OH_AGENT_SERVER_ENV` and the warm-runtime env alike.
+
+Rendering fails unless GitLab is enabled, runtime-api runs in this cluster with
+`runtime-api.podIdentity.enabled`, `baseUrl` is the relay Service's in-cluster
+HTTPS URL ending in `/api/git-relay/gitlab`, the TLS Secret is named, and
+sandboxes mount a CA bundle (`runtime-api.env.ADDITIONAL_CONFIGMAPS`, from a
+ConfigMap that must exist in the sandbox namespace) whose file
+`global.gitlabRelay.sandboxCAFile` names by absolute path. The app receives
+that path as `GITLAB_RELAY_SANDBOX_CA_FILE`, and each brokered sandbox sets it
+as `http.<relay repository URL>.sslCAInfo` before its first clone, fetch or
+push (again on owner resume). Only git traffic to the relay uses that CA;
+other remotes keep their default trust.
+
+Upgrading a relay configuration that set `global.agentServerEnv.GIT_SSL_CAINFO`:
+set `global.gitlabRelay.sandboxCAFile` to the same path, then remove
+`GIT_SSL_CAINFO`. Git lets `GIT_SSL_CAINFO` override the scoped setting, so
+rendering fails when an effective sandbox `GIT_SSL_CAINFO` differs from the
+effective relay CA (`env.GITLAB_RELAY_SANDBOX_CA_FILE` when set, otherwise
+`sandboxCAFile`; it must be a literal absolute path). Two values are checked:
+the app's sandbox env after its merge (`env.OH_AGENT_SERVER_ENV` <
+`global.agentServerEnv` < `agentServerEnv`), so a shadowed value is ignored;
+and `global.agentServerEnv`, which runtime-api copies into the warm-runtime env
+even where `agentServerEnv` shadows it for the app.
+
+Operator override: setting `GIT_SSL_CAINFO` to the same path as the relay CA
+is accepted, and makes git use that bundle for every HTTPS remote in sandboxes,
+not only the relay. With the relay disabled, `GIT_SSL_CAINFO` is not checked.
+
+The relay uses the app's effective `RUNTIME=remote` and requires native
+OAuth. The chart defaults to `env.ENABLE_OAUTH_V2_LOGIN: "true"`.
+`env.OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_OAUTH_V2_LOGIN` takes precedence
+when set. If your deployment overrides native OAuth to off, enable native
+OAuth and verify sign-in before enabling the relay.
+
+Runtime API checks the Pod → ReplicaSet → Deployment ownership chain. In
+addition to its existing Pod and Deployment reads, its service account needs
+`get` on `apps/replicasets` in the sandbox namespace. Use one of these options:
+
+- With `runtime-api.serviceAccount.createRBAC=true`, the chart includes the
+  ReplicaSet read when `runtime-api.podIdentity.enabled=true`.
+- With `runtime-api.serviceAccount.createRBAC=false`, set
+  `runtime-api.podIdentity.createNamespacedReplicaSetRBAC=true` to let Helm
+  create only the get-only Role and RoleBinding for the existing Runtime API
+  service account. The Role and RoleBinding live in the effective
+  sandbox namespace, and the subject lives in the release namespace.
+- If you manage the Role and RoleBinding outside Helm, keep
+  `createNamespacedReplicaSetRBAC` off. Grant the Runtime API service account
+  in the release namespace `get` on `apps/replicasets` in each sandbox
+  namespace it manages. The relay and sandbox pods do not need this permission.
+
+The effective sandbox namespace is `runtime-api.env.K8S_NAMESPACE`, then
+`runtime-api.sandbox_namespace`, then the release namespace.
+
+To use an existing CA ConfigMap in the release namespace, set
+`caBundle.enabled=true` and `caBundle.createTrustManagerBundle=false`.
+The app and relay mount the ConfigMap specified by `caBundle.name` and
+`caBundle.key`. Provision the sandbox CA ConfigMap in the sandbox namespace
+and mount it through `runtime-api.env.ADDITIONAL_CONFIGMAPS`.
+
+Check on the live cluster: the relay sees sandbox pod IPs as the peer (no
+service mesh sidecar, SNAT or proxy on the path), the network plugin enforces
+NetworkPolicy, and no other NetworkPolicy that selects the relay pods allows
+more. NetworkPolicies add up, so this chart's policy cannot narrow another
+one. Restart the relay Deployment after rotating its TLS Secret.
+
 ### TLS and Certificate Configuration
 
 The chart supports two methods for TLS configuration:

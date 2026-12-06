@@ -38,6 +38,8 @@ These names differ in the rendered environment, but not in what a user sees. The
 
 Helm runs on Kubernetes and Compose runs on one Docker host, so these connect different components.
 
+Docker Compose selects the Azure DevOps service that discovers organizations for the linked account. Helm uses the default Azure DevOps service.
+
 - Sandbox image and user: `AGENT_SERVER_IMAGE_REPOSITORY`, `AGENT_SERVER_IMAGE_TAG`, `NO_SETUP`, `OH_AGENT_SERVER_ENV`, `RUN_AS_OPENHANDS`, `SANDBOX_USER_ID`
 - Keycloak connection: `AUTH_WEB_HOST`, `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_CLIENT_ID`, `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_REALM_NAME`, `KEYCLOAK_SERVER_URL`, `KEYCLOAK_SMTP_PASSWORD`
 - Automations service connection and secrets: `AUTOMATIONS_SERVICE_KEY`, `AUTOMATION_SERVICE_URL`, `AUTOMATION_WEBHOOK_SECRET`
@@ -47,7 +49,7 @@ Helm runs on Kubernetes and Compose runs on one Docker host, so these connect di
 - Public hostnames and URLs: `LAMINAR_WEB_HOST`, `OH_WEB_URL`, `PERMITTED_CORS_ORIGINS`, `WEB_HOST`
 - LiteLLM proxy connection: `LITE_LLM_API_KEY`, `LITE_LLM_API_URL`, `LITE_LLM_TEAM_ID`, `OPENHANDS_PROVIDER_BASE_URL`
 - Log format for the cluster log collector: `LOG_JSON`, `LOG_JSON_LEVEL_KEY`
-- Server class and integration wiring: `OH_RESOLVER_LABEL`, `OPENHANDS_CONFIG_CLS`, `OPENHANDS_GITHUB_SERVICE_CLS`, `OPENHANDS_GITLAB_SERVICE_CLS`
+- Server class and integration wiring: `OH_RESOLVER_LABEL`, `OPENHANDS_CONFIG_CLS`, `OPENHANDS_AZURE_DEVOPS_DEFAULT_SERVICE_CLS`, `OPENHANDS_GITHUB_SERVICE_CLS`, `OPENHANDS_GITLAB_SERVICE_CLS`
 - Sandbox runtime: Kubernetes runtime API in Helm, local Docker in Compose: `OH_SANDBOX_SPEC_DEFAULT_SPEC_NAME`, `OH_SANDBOX_SPEC_KIND`, `OH_SANDBOX_WEB_URL`, `RUNTIME`, `RUNTIME_URL_PATTERN`, `SANDBOX_API_KEY`, `SANDBOX_CONTAINER_URL_PATTERN`, `SANDBOX_DOCKER_NETWORK`, `SANDBOX_HOST_PORT`, `SANDBOX_INTERNAL_URL`, `SANDBOX_PAUSE_ON_SHUTDOWN`, `SANDBOX_REMOTE_RUNTIME_API_TIMEOUT`, `SANDBOX_REMOTE_RUNTIME_API_URL`
 - Redis connection: `REDIS_HOST`, `REDIS_PASSWORD`, `REDIS_PORT`
 - Migrations: an init container in Helm, app startup in Compose: `RUN_MIGRATIONS_ON_STARTUP`

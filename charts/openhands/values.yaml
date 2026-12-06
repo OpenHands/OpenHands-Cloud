@@ -1735,6 +1735,97 @@ global:
   # runtime-api claims warm pods by exact env match, so a key present here but
   # absent from the warm env would make the pool unclaimable.
   agentServerEnv: {}
+  # GitLab HTTPS relay (off by default). Sandboxes send their GitLab git
+  # traffic to a dedicated in-cluster HTTPS listener, which identifies each
+  # sandbox by its pod IP and forwards to GitLab with the user's credentials,
+  # so no GitLab token enters the sandbox. With enabled=false nothing below is
+  # rendered and every pod keeps its current env.
+  #
+  # Requires an Enterprise image and a runtime-api image that ship the relay
+  # and pod identity: set image.tag and runtime-api.image.tag to those
+  # releases explicitly. Also requires gitlab.enabled, runtime-api in this
+  # cluster with runtime-api.podIdentity.enabled, and a CA the sandbox trusts
+  # for the listener certificate (see examples/gitlab-relay.yaml).
+  #
+  # Kept under global because runtime-api reads enabled and baseUrl to add the
+  # relay hostname to the warm-runtime NO_PROXY, matching the app.
+  gitlabRelay:
+    enabled: false
+    # URL sandboxes use to reach the relay. Must be
+    # https://openhands-gitlab-relay.<release namespace>.svc[.<cluster domain>]:443/api/git-relay/gitlab
+    # (the port may be omitted), the in-cluster name and port of the relay
+    # Service. Sandboxes bypass a configured forward proxy for exactly this
+    # hostname. The app and the relay both receive it as GITLAB_RELAY_BASE_URL.
+    baseUrl: ""
+    # Absolute path, inside each sandbox, of the CA bundle file git uses to
+    # verify the relay certificate, for example
+    # /etc/openhands/ca-bundle/ca-bundle.crt. Git applies it to the relay
+    # repository URL only (http.<relay URL>.sslCAInfo); other remotes keep their
+    # default trust. The file comes from the CA ConfigMap runtime-api mounts
+    # into sandboxes (runtime-api.env.ADDITIONAL_CONFIGMAPS), which must exist
+    # in the sandbox namespace. Passed to the app as GITLAB_RELAY_SANDBOX_CA_FILE.
+    sandboxCAFile: ""
+    tls:
+      # Existing kubernetes.io/tls Secret (tls.crt, tls.key) in the release
+      # namespace. Its certificate must cover the baseUrl hostname. The key is
+      # mounted read-only into the relay pods only. The relay loads it at
+      # start, so restart the relay Deployment after rotating it.
+      existingSecret: ""
+    # Organization IDs for which the relay is enforced, passed to the app as
+    # a comma-separated GITLAB_RELAY_ENFORCED_ORG_IDS. Empty sets nothing.
+    enforcedOrgIds: []
+    replicas: 2
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+    # Sandbox pods allowed to connect, in the sandbox namespace (runtime-api's
+    # K8S_NAMESPACE). Must not be empty: the sandbox namespace is the release
+    # namespace by default, so an empty selector would admit the control plane.
+    sandboxPodSelector:
+      matchExpressions:
+        - key: runtime_id
+          operator: Exists
+    # Names of the app's env vars the relay inherits; every other app variable
+    # (admin passwords, LLM, billing and other integration keys) stays off the
+    # relay pods. Always passed regardless of this list: GITLAB_RELAY_* and the
+    # runtime-api connection used for pod identity (SANDBOX_REMOTE_RUNTIME_API_URL,
+    # and SANDBOX_API_KEY from the sandbox-api-key Secret, which never enters
+    # sandbox env). A name the app does not set is ignored. A list override
+    # replaces this whole list.
+    inheritedEnv:
+      - DB_HOST
+      - DB_PORT
+      - DB_USER
+      - DB_NAME
+      - DB_PASS
+      - DB_SSL_MODE
+      - PGSSLMODE
+      - JWT_SECRET
+      - OPENHANDS_CONFIG_CLS
+      - OPENHANDS_GITLAB_SERVICE_CLS
+      - OH_APP_MODE
+      - OH_DEPLOYMENT_MODE
+      - OPENHANDS_ENTERPRISE_RELEASE
+      - LOG_JSON
+      - LOG_JSON_LEVEL_KEY
+      - GITLAB_HOST
+      - GITLAB_APP_CLIENT_ID
+      - GITLAB_APP_CLIENT_SECRET
+      - KEYCLOAK_SERVER_URL
+      - KEYCLOAK_REALM_NAME
+      - KEYCLOAK_CLIENT_ID
+      - KEYCLOAK_CLIENT_SECRET
+      # The relay reaches GitLab through the operator's forward proxy, if any.
+      - HTTP_PROXY
+      - HTTPS_PROXY
+      - NO_PROXY
+      - http_proxy
+      - https_proxy
+      - no_proxy
+      - SSL_VERIFY
   scheduling:
     # Affinity applied to every pod this chart and its OpenHands subcharts own
     # (Deployments, Jobs and CronJobs alike). Node-level DaemonSets are exempt
@@ -1773,6 +1864,9 @@ global:
 caBundle:
   enabled: false
   name: openhands-ca-bundle
+  # Create the trust-manager Bundle that writes the named ConfigMap. Set to
+  # false to mount an existing CA ConfigMap from the release namespace.
+  createTrustManagerBundle: true
   key: ca-bundle.crt
   mountPath: /etc/openhands/ca-bundle
   includeDefaultCAs: true

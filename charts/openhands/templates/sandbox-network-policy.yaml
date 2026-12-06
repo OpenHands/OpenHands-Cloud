@@ -14,6 +14,7 @@ only targets a separate runtime cluster) can still render the policy.
 {{- if $np.enabled }}
 {{- $litellm := index .Values "litellm-helm" | default dict }}
 {{- $laminar := .Values.laminar | default dict }}
+{{- $gitlabRelay := include "openhands.gitlabRelay.values" . | fromYaml }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -86,6 +87,21 @@ spec:
           port: 8000
         - protocol: TCP
           port: 8001
+    {{- end }}
+    {{- /* Sandboxes reach the GitLab relay's direct TLS listener through its
+           ClusterIP Service; policy sees the pod port after the Service
+           translation. */}}
+    {{- if and .Values.enabled $gitlabRelay.enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              app: {{ include "openhands.gitlabRelay.name" . }}
+      ports:
+        - protocol: TCP
+          port: {{ include "openhands.gitlabRelay.port" . }}
     {{- end }}
     {{- with $np.extraEgress }}
     {{- toYaml . | nindent 4 }}

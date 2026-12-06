@@ -156,3 +156,9 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "sandboxNetworkPolicy/dns/to.*want array"
+  - it: rejects a plain-HTTP global.gitlabRelay.baseUrl
+    set:
+      global.gitlabRelay.baseUrl: http://openhands-gitlab-relay.openhands.svc.cluster.local/api/git-relay/gitlab
+    asserts:
+      - failedTemplate:
+          errorPattern: "gitlabRelay/baseUrl"
