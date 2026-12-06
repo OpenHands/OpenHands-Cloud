@@ -1002,6 +1002,154 @@ sandboxNetworkPolicy:
         port: 443
 ```
 
+### Secret Proxy (beta)
+
+Off by default. Setting `secretProxy.enabled: true` deploys a managed
+[Iron Proxy](https://docs.iron.sh/deploy/kubernetes) that sandboxes of one named
+Sandbox Spec can use as their HTTPS proxy. The proxy pulls its policy from the
+OpenHands app. Leaving it disabled renders nothing and changes no existing env.
+
+When enabled, the chart renders:
+
+- The `openhands-secret-proxy` ServiceAccount, Deployment and ClusterIP Service,
+  in the release namespace. The Service exposes only the CONNECT listener
+  (`tunnelPort`, default 8443) and the HTTP listener (`httpPort`, default 8080).
+- The `openhands-secret-proxy-ingress` NetworkPolicy. It admits only pods in the
+  sandbox namespace labeled
+  `sandbox.openhands.dev/egress-group: <secretProxy.sandbox.egressGroup>`, and
+  only on those two ports.
+- When `sandboxNetworkPolicy.enabled`, the `openhands-secret-proxy-sandbox-egress`
+  NetworkPolicy in the sandbox namespace. It lets the same labeled pods reach
+  the proxy, which the sandbox egress policy otherwise blocks as a pod address.
+- `SECRET_PROXY_ENABLED=true`, `SECRET_PROXY_CONTROL_TOKEN` (from the existing
+  token Secret) and `SECRET_PROXY_REQUIRED_EGRESS_GROUP` on the app. These go
+  through the chart's env de-duplication, so a key in `env` overrides any of
+  them. The token reaches every workload that shares the app env, as other app
+  secrets already do.
+
+Only the Iron Proxy pod mounts the CA private key and gets the token as
+`IRON_PROXY_TOKEN`. The Service, the sandboxes and their Sandbox Spec values
+never carry either.
+
+#### Version and compatibility
+
+| Component | Requirement |
+| --- | --- |
+| Iron Proxy | `0.61.0` (`secretProxy.ironProxy.image.tag`). The env contract below was checked against the public `v0.61.0` tag. Recheck it before you change the tag. |
+| OpenHands Enterprise app | A release that serves `/api/secret-proxy/api/v1/proxy/sync` and reads `SECRET_PROXY_ENABLED`, `SECRET_PROXY_CONTROL_TOKEN` and `SECRET_PROXY_REQUIRED_EGRESS_GROUP`. |
+| Runtime API | A release that puts the `sandbox.openhands.dev/egress-group` label on a named Sandbox Spec's pods, as the Runtime API README describes. |
+| Cluster | A network plugin that enforces NetworkPolicy (see Sandbox Network Isolation). |
+
+The chart sets these Iron Proxy 0.61.0 variables. `secretProxy.ironProxy.env`
+overrides any of them by name.
+
+| Variable | Source |
+| --- | --- |
+| `IRON_PROXY_TOKEN` | `controlToken.existingSecret` / `controlToken.key`. Turns on managed mode. |
+| `IRON_CONTROL_PLANE_URL` | `ironProxy.controlPlaneUrl`. A base ending in `/api/secret-proxy`, because Iron Proxy adds `/api/v1/proxy/sync` itself. After a trailing slash is trimmed, it must end exactly in `/api/secret-proxy`, or the render fails. |
+| `IRON_CONTROL_PLANE_POLL_INTERVAL` | `ironProxy.pollInterval`. Omitted when empty. |
+| `IRON_PROXY_TUNNEL_LISTEN` | `:<tunnelPort>`. Explicit HTTP CONNECT. |
+| `IRON_PROXY_HTTP_LISTEN` | `:<httpPort>`. |
+| `IRON_DNS_PROXY_IP` | `ironProxy.dnsProxyIP`. Required, and must be a literal IP. |
+| `IRON_TLS_CA_CERT` / `IRON_TLS_CA_KEY` | `<ca.mountPath>/ca.crt` and `<ca.mountPath>/ca.key`, mounted from `ca.existingSecret`. |
+
+#### Proxy values
+
+```yaml
+secretProxy:
+  enabled: true
+  controlToken:
+    existingSecret: secret-proxy-control-token   # key: control-token
+  ironProxy:
+    image:
+      repository: registry.example.com/mirror/iron-proxy
+      tag: "0.61.0"
+    controlPlaneUrl: http://openhands-service.<release-namespace>.svc.cluster.local:3000/api/secret-proxy
+    dnsProxyIP: "<literal IP>"
+    ca:
+      existingSecret: secret-proxy-ca             # keys: tls.crt, tls.key
+  sandbox:
+    egressGroup: secret-proxy
+```
+
+#### Scope the proxy to one Sandbox Spec
+
+The chart never sets proxy or CA env globally. Don't put `HTTP(S)_PROXY`,
+`NO_PROXY` or any credential in `global.agentServerEnv`, `agentServerEnv` or
+`env.OH_AGENT_SERVER_ENV`. The warm-runtime config merges `global.agentServerEnv`
+over each Sandbox Spec's `environment`, so a global value would replace the
+spec's value.
+
+Add the proxy env to the intended Sandbox Spec only, and give that spec the
+egress group:
+
+```yaml
+runtime-api:
+  env:
+    # Groups the Runtime API accepts in a Sandbox Spec's egress_group.
+    SANDBOX_EGRESS_GROUPS: secret-proxy
+  warmRuntimes:
+    configsByName:
+      secret_proxy:
+        name: v1_secret_proxy
+        # An image whose system trust store also contains the Iron Proxy public
+        # CA certificate (see below).
+        image: registry.example.com/agent-server-secret-proxy:<tag>
+        working_dir: /workspace/project
+        command: [/usr/local/bin/openhands-agent-server, "--port", "60000"]
+        # No warm pods. Every sandbox of this spec starts fresh.
+        count: 0
+        # The Runtime API labels this spec's pods
+        # sandbox.openhands.dev/egress-group=secret-proxy. That label is what the
+        # proxy's NetworkPolicy admits.
+        egress_group: secret-proxy
+        environment:
+          HTTPS_PROXY: http://openhands-secret-proxy.<release-namespace>.svc.cluster.local:8443
+          https_proxy: http://openhands-secret-proxy.<release-namespace>.svc.cluster.local:8443
+          # Keep every existing entry, and keep the exact internal relay
+          # hostname when you have one.
+          NO_PROXY: localhost,127.0.0.1,<existing entries>,<internal relay hostname>
+          no_proxy: localhost,127.0.0.1,<existing entries>,<internal relay hostname>
+```
+
+With `count: 0`, the spec keeps no warm pool. Every sandbox that uses it is a
+fresh launch built from the spec, with its egress group label and proxy env
+set, rather than a claimed prewarmed pod. It is not a fuse spec: leave
+`fuse_s3_mount` unset, and don't name it as `warmRuntimes.fuse.baseName`. Its
+sandboxes then get the normal persistent workspace volume, and no derived fuse
+pool copies its proxy settings. Specs without `egress_group` render as before
+and get no proxy env.
+
+`HTTPS_PROXY` points at the CONNECT listener. This example leaves plain-HTTP
+egress off the proxy. Route `HTTP_PROXY` through the proxy only after you check
+that the listener handles your traffic.
+
+CA trust: add only the Iron Proxy public certificate (`tls.crt`, never
+`tls.key`) to the sandbox image's system trust store, for example with
+`update-ca-certificates`, so that it is added alongside the public roots. Don't
+point `GIT_SSL_CAINFO`, `SSL_CERT_FILE` or `REQUESTS_CA_BUNDLE` at a file that
+holds only the proxy CA. Standard Git trust and public CA trust, including the
+roots that public GitLab uses, must keep working.
+
+#### Qualify before use
+
+The Iron Proxy readiness and liveness probes only check that the CONNECT
+listener accepts TCP connections. A ready pod does not prove that a managed sync
+succeeded or that its policy is current. Before you rely on the proxy:
+
+1. Check the Iron Proxy logs to confirm that managed mode is on and that a sync
+   from `<controlPlaneUrl>/api/v1/proxy/sync` succeeded.
+2. Change a policy in the app, and confirm that the proxy picks it up within
+   the poll interval.
+3. From a sandbox of the labeled spec, confirm that HTTPS traffic goes through
+   the proxy and that hosts in `NO_PROXY` bypass it. From a sandbox of another
+   spec, confirm that it can't connect to the proxy.
+4. Confirm that `git` over HTTPS to public hosts and the relay still verifies
+   TLS.
+
+The ingress policy admits only the labeled sandbox pods. Kubelet probes usually
+still reach the pod, but whether they do depends on the network plugin.
+
 ## Upgrading
 
 To upgrade the chart:

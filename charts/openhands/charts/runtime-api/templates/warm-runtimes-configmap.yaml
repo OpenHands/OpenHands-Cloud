@@ -109,6 +109,10 @@ data:
           {{- with $config.fs_group }},
           "fs_group": {{ $config.fs_group }}
           {{- end }}
+          {{- /* Only when explicitly set, so entries without a group render unchanged. */}}
+          {{- with $config.egress_group }},
+          "egress_group": {{ . | toJson }}
+          {{- end }}
         }
         {{- end }}
       ]

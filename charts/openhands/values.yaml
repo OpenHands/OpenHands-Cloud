@@ -1245,6 +1245,102 @@ sandboxNetworkPolicy:
   #     - protocol: TCP
   #       port: 443
 
+# Secret Proxy (beta). Off by default. When enabled, the chart deploys a
+# managed Iron Proxy 0.61.0 (a ClusterIP Deployment) that syncs its policy from
+# the OpenHands app, and a NetworkPolicy that admits only the sandbox pods of
+# one named Sandbox Spec. It also sets SECRET_PROXY_ENABLED,
+# SECRET_PROXY_CONTROL_TOKEN and SECRET_PROXY_REQUIRED_EGRESS_GROUP on the app.
+# The chart does not inject proxy or CA env into any sandbox. Add HTTPS_PROXY,
+# NO_PROXY and the CA to the one Sandbox Spec that should use the proxy.
+# See "Secret Proxy (beta)" in the README for that example, the version
+# requirements and the checks to run before use.
+secretProxy:
+  enabled: false
+  # Existing Secret with the control token. Both the app
+  # (SECRET_PROXY_CONTROL_TOKEN) and the Iron Proxy pod (IRON_PROXY_TOKEN,
+  # which turns on managed mode) read it. The chart never creates it, and the
+  # sandboxes never get it.
+  controlToken:
+    existingSecret: ""
+    key: control-token
+  ironProxy:
+    image:
+      # Required when secretProxy.enabled. Set the registry path you mirror
+      # the Iron Proxy image to.
+      repository: ""
+      # The env contract below was checked against the v0.61.0 tag. Recheck
+      # it before you change the tag.
+      tag: "0.61.0"
+      pullPolicy: IfNotPresent
+    imagePullSecrets: []
+    replicas: 1
+    # Required. Control-plane base URL (IRON_CONTROL_PLANE_URL). Iron Proxy
+    # adds /api/v1/proxy/sync itself, so the base ends in /api/secret-proxy
+    # and syncs from the app's /api/secret-proxy/api/v1/proxy/sync.
+    # Example: http://openhands-service.<release-namespace>.svc.cluster.local:3000/api/secret-proxy
+    controlPlaneUrl: ""
+    # Optional IRON_CONTROL_PLANE_POLL_INTERVAL. Empty uses Iron Proxy's
+    # default.
+    pollInterval: ""
+    # Required. IRON_DNS_PROXY_IP, a literal IP address, not a hostname.
+    dnsProxyIP: ""
+    # Existing Secret with the CA that Iron Proxy signs intercepted TLS with.
+    # It is mounted read-only into the Iron Proxy pod only, as ca.crt and
+    # ca.key under mountPath, and passed as IRON_TLS_CA_CERT and
+    # IRON_TLS_CA_KEY. Sandboxes get the public certificate only (see the
+    # README).
+    ca:
+      existingSecret: ""
+      certKey: tls.crt
+      keyKey: tls.key
+      mountPath: /etc/iron-proxy/ca
+    # Listeners. Both are on the sandbox-facing Service, and nothing else is.
+    # tunnelPort: explicit HTTP CONNECT (IRON_PROXY_TUNNEL_LISTEN). Point the
+    #   Sandbox Spec's HTTPS_PROXY at this port.
+    # httpPort: HTTP (IRON_PROXY_HTTP_LISTEN).
+    tunnelPort: 8443
+    httpPort: 8080
+    # Extra container args. Iron Proxy 0.61.0 reads its settings from env, so
+    # this is normally empty.
+    args: []
+    # Extra env for the Iron Proxy container. A key here replaces a chart
+    # default with the same name.
+    env: {}
+    # These probes only show that the CONNECT listener accepts connections.
+    # They do not show a fresh managed sync. Check sync separately (see the
+    # README).
+    readinessProbe:
+      tcpSocket:
+        port: tunnel
+      periodSeconds: 10
+    livenessProbe:
+      tcpSocket:
+        port: tunnel
+      initialDelaySeconds: 10
+      periodSeconds: 20
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  networkPolicy:
+    # Ingress policy on the Iron Proxy pods. It admits the sandbox pods
+    # described under secretProxy.sandbox, on the two listener ports only.
+    enabled: true
+  sandbox:
+    # Required when secretProxy.enabled. The value of the
+    # sandbox.openhands.dev/egress-group pod label that the Runtime API puts
+    # on the pods of the Sandbox Spec that uses the proxy. The app gets the
+    # same value as SECRET_PROXY_REQUIRED_EGRESS_GROUP. Only those pods, in
+    # the sandbox namespace, can reach the proxy. When
+    # sandboxNetworkPolicy.enabled, the chart also adds an egress rule that
+    # lets those pods reach it.
+    egressGroup: ""
+
 runtime-api:
   enabled: true
   replicaCount: 1
