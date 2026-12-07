@@ -162,3 +162,14 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "gitlabRelay/baseUrl"
+  - it: rejects a global.gitlabRelay.enforcedOrgIds entry that is not a UUID or "*"
+    set:
+      global.gitlabRelay.enforcedOrgIds: [org-a]
+    asserts:
+      - failedTemplate:
+          errorPattern: "gitlabRelay/enforcedOrgIds/0"
+  - it: accepts a UUID or "*" in global.gitlabRelay.enforcedOrgIds
+    set:
+      global.gitlabRelay.enforcedOrgIds: ["*", 0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c]
+    asserts:
+      - notFailedTemplate: {}

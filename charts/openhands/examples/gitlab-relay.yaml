@@ -45,6 +45,8 @@ global:
     baseUrl: https://openhands-gitlab-relay.<namespace>.svc.cluster.local:443/api/git-relay/gitlab
     tls:
       existingSecret: <gitlab-relay-tls>
+    # Organization UUIDs (canonical 8-4-4-4-12 form), or ["*"] for every
+    # organization.
     enforcedOrgIds: []
 
 # Optional: with sandboxNetworkPolicy enabled, the chart adds the egress rule

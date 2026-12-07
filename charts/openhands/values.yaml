@@ -1772,7 +1772,13 @@ global:
       # start, so restart the relay Deployment after rotating it.
       existingSecret: ""
     # Organization IDs for which the relay is enforced, passed to the app as
-    # a comma-separated GITLAB_RELAY_ENFORCED_ORG_IDS. Empty sets nothing.
+    # a comma-separated GITLAB_RELAY_ENFORCED_ORG_IDS. Each entry must be an
+    # organization UUID in canonical 8-4-4-4-12 hex form (either letter case),
+    # for example 0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c, or exactly "*" to
+    # enforce the relay for every organization. Rendering fails on any other
+    # entry, because the app treats an unparsable entry as "*". Empty sets
+    # nothing. Set this list here, not env.GITLAB_RELAY_ENFORCED_ORG_IDS,
+    # which rendering rejects while the relay is enabled.
     enforcedOrgIds: []
     replicas: 2
     resources:
@@ -1794,7 +1800,10 @@ global:
     # runtime-api connection used for pod identity (SANDBOX_REMOTE_RUNTIME_API_URL,
     # and SANDBOX_API_KEY from the sandbox-api-key Secret, which never enters
     # sandbox env). A name the app does not set is ignored. A list override
-    # replaces this whole list.
+    # replaces this whole list. The listener settings (GITLAB_RELAY_LISTEN_HOST,
+    # GITLAB_RELAY_LISTEN_PORT, GITLAB_RELAY_TLS_CERT_FILE,
+    # GITLAB_RELAY_TLS_KEY_FILE) are rendered by the chart from its port and
+    # tls.existingSecret mount; rendering fails if env sets any of them.
     inheritedEnv:
       - DB_HOST
       - DB_PORT

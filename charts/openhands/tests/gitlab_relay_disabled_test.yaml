@@ -97,3 +97,19 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].env[?(@.name=="OH_AGENT_SERVER_ENV")].value
           value: '{"GIT_SSL_CAINFO":"/etc/ssl/corp.crt"}'
+  - it: leaves env listener and enforcement settings alone with the relay off
+    template: validations.yaml
+    set:
+      env.GITLAB_RELAY_LISTEN_PORT: "9443"
+      env.GITLAB_RELAY_TLS_CERT_FILE: /custom/tls.crt
+      env.GITLAB_RELAY_ENFORCED_ORG_IDS: org-a
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: sets no enforced org IDs with the relay off
+    template: deployment.yaml
+    set:
+      global.gitlabRelay.enforcedOrgIds: ["*"]
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_ENFORCED_ORG_IDS")]

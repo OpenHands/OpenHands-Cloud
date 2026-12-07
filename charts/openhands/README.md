@@ -185,10 +185,18 @@ What the chart renders:
   `sandbox-api-key` Secret (for pod identity calls to runtime-api; rendering
   fails if that key would be a literal or would reach sandbox env), runs no migrations,
   init containers or periodic jobs, and mounts no Kubernetes API token.
-  `/health` (HTTPS) is its liveness probe.
+  `/health` (HTTPS) is its liveness probe. The chart sets the listener
+  settings (`GITLAB_RELAY_LISTEN_HOST=0.0.0.0`, `GITLAB_RELAY_LISTEN_PORT=8443`,
+  `GITLAB_RELAY_TLS_CERT_FILE`, `GITLAB_RELAY_TLS_KEY_FILE` from the mounted
+  Secret) once, in step with the container port, probes, Service and
+  NetworkPolicies; rendering fails if `env` sets any of them.
 - `GITLAB_RELAY_ENABLED`, `GITLAB_RELAY_BASE_URL`,
   `GITLAB_RELAY_DIRECT_LISTENER=true` and, when listed,
-  `GITLAB_RELAY_ENFORCED_ORG_IDS` on the web/API pods and the relay.
+  `GITLAB_RELAY_ENFORCED_ORG_IDS` on the web/API pods and the relay. Each
+  `global.gitlabRelay.enforcedOrgIds` entry must be an organization UUID in
+  canonical `8-4-4-4-12` form or exactly `*` (every organization); the app
+  would treat any other entry as `*`, so rendering fails on it, and on
+  `env.GITLAB_RELAY_ENFORCED_ORG_IDS`, which would replace the validated list.
 - A NetworkPolicy that admits only sandbox pods
   (`global.gitlabRelay.sandboxPodSelector` in the sandbox namespace) on the
   listener port, and an egress rule to the relay in the sandbox policy when

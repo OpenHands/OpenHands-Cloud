@@ -98,6 +98,9 @@ tests:
   # --- listener Deployment ---
   - it: runs the package launcher from the Enterprise image with no extra processes
     template: gitlab-relay-deployment.yaml
+    # Pin a synthetic image tag so release bumps do not change this expectation.
+    set:
+      image.tag: 0.0.0-relay-test
     asserts:
       - isKind:
           of: Deployment
@@ -114,7 +117,7 @@ tests:
           path: spec.template.spec.containers[0].args
       - equal:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/openhands/enterprise-server:1.106.0
+          value: ghcr.io/openhands/enterprise-server:0.0.0-relay-test
       - lengthEqual:
           path: spec.template.spec.containers
           count: 1
@@ -172,8 +175,9 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_LISTEN_PORT")].value
           value: "8443"
-      - notExists:
-          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_LISTEN_HOST")]
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_LISTEN_HOST")].value
+          value: 0.0.0.0
       - equal:
           path: spec.template.spec.containers[0].ports
           value:
@@ -307,25 +311,89 @@ tests:
           path: spec.template.spec.containers[0].env[?(@.name=="NO_PROXY")].value
           value: localhost,svc
 
-  - it: lets an env override replace a listener default without duplicating it
+  - it: renders each listener setting exactly once from chart wiring
     template: gitlab-relay-deployment.yaml
     set:
-      env.GITLAB_RELAY_TLS_CERT_FILE: /custom/tls.crt
+      global.gitlabRelay.inheritedEnv: [DB_HOST, GITLAB_RELAY_LISTEN_PORT, GITLAB_RELAY_TLS_CERT_FILE]
     asserts:
-      - equal:
-          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_TLS_CERT_FILE")].value
-          value: /custom/tls.crt
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITLAB_RELAY_LISTEN_HOST
+            value: 0.0.0.0
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITLAB_RELAY_LISTEN_PORT
+            value: "8443"
+          count: 1
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: GITLAB_RELAY_TLS_CERT_FILE
-            value: /custom/tls.crt
+            value: /etc/openhands/gitlab-relay-tls/tls.crt
           count: 1
-      - notContains:
+      - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: GITLAB_RELAY_TLS_CERT_FILE
-            value: /etc/openhands/gitlab-relay-tls/tls.crt
+            name: GITLAB_RELAY_TLS_KEY_FILE
+            value: /etc/openhands/gitlab-relay-tls/tls.key
+          count: 1
+
+  - it: rejects env.GITLAB_RELAY_LISTEN_HOST while the relay is enabled
+    template: validations.yaml
+    set:
+      env.GITLAB_RELAY_LISTEN_HOST: 127.0.0.1
+    asserts:
+      - failedTemplate:
+          errorPattern: "env.GITLAB_RELAY_LISTEN_HOST is set, but the chart owns the GitLab relay listener settings"
+
+  - it: rejects env.GITLAB_RELAY_LISTEN_PORT while the relay is enabled
+    template: validations.yaml
+    set:
+      env.GITLAB_RELAY_LISTEN_PORT: "9443"
+    asserts:
+      - failedTemplate:
+          errorPattern: "env.GITLAB_RELAY_LISTEN_PORT is set, but the chart owns the GitLab relay listener settings"
+
+  - it: rejects env.GITLAB_RELAY_TLS_CERT_FILE while the relay is enabled
+    template: validations.yaml
+    set:
+      env.GITLAB_RELAY_TLS_CERT_FILE: /custom/tls.crt
+    asserts:
+      - failedTemplate:
+          errorPattern: "env.GITLAB_RELAY_TLS_CERT_FILE is set, but the chart owns the GitLab relay listener settings"
+
+  - it: rejects env.GITLAB_RELAY_TLS_KEY_FILE while the relay is enabled
+    template: validations.yaml
+    set:
+      env.GITLAB_RELAY_TLS_KEY_FILE: /custom/tls.key
+    asserts:
+      - failedTemplate:
+          errorPattern: "env.GITLAB_RELAY_TLS_KEY_FILE is set, but the chart owns the GitLab relay listener settings"
+
+  - it: keeps other site env overrides on the relay alongside the chart listener
+    template: gitlab-relay-deployment.yaml
+    set:
+      env.LOG_JSON: "0"
+      env.GITLAB_RELAY_SANDBOX_CA_FILE: /custom/relay-ca.crt
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LOG_JSON
+            value: "0"
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITLAB_RELAY_SANDBOX_CA_FILE
+            value: /custom/relay-ca.crt
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_LISTEN_PORT")].value
+          value: "8443"
 
   - it: drops a variable removed from inheritedEnv
     template: gitlab-relay-deployment.yaml
@@ -422,7 +490,7 @@ tests:
   - it: sets the launch-side relay env on the web/API pods once each
     template: deployment.yaml
     set:
-      global.gitlabRelay.enforcedOrgIds: [org-a, org-b]
+      global.gitlabRelay.enforcedOrgIds: [0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c, 7E1D2C3B-4A5F-4B6C-8D7E-9F0A1B2C3D4E]
     asserts:
       - equal:
           path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_ENABLED")].value
@@ -435,7 +503,7 @@ tests:
           value: https://openhands-gitlab-relay.openhands.svc.cluster.local:443/api/git-relay/gitlab
       - equal:
           path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_ENFORCED_ORG_IDS")].value
-          value: org-a,org-b
+          value: 0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c,7E1D2C3B-4A5F-4B6C-8D7E-9F0A1B2C3D4E
       - contains:
           path: spec.template.spec.containers[0].env
           content:
@@ -444,6 +512,27 @@ tests:
           count: 1
       - notExists:
           path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_TLS_KEY_FILE")]
+
+  - it: passes an explicit wildcard through to the web/API pods and the relay
+    template: deployment.yaml
+    set:
+      global.gitlabRelay.enforcedOrgIds: ["*"]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name=="GITLAB_RELAY_ENFORCED_ORG_IDS")].value
+          value: "*"
+
+  - it: forwards the validated enforced org IDs to the relay
+    template: gitlab-relay-deployment.yaml
+    set:
+      global.gitlabRelay.enforcedOrgIds: ["*"]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITLAB_RELAY_ENFORCED_ORG_IDS
+            value: "*"
+          count: 1
 
   - it: omits enforced org IDs when none are listed
     template: deployment.yaml
@@ -503,6 +592,79 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: accepts canonical organization UUIDs in either letter case
+    template: validations.yaml
+    set:
+      global.gitlabRelay.enforcedOrgIds: [0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c, 7E1D2C3B-4A5F-4B6C-8D7E-9F0A1B2C3D4E]
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: accepts an explicit wildcard
+    template: validations.yaml
+    set:
+      global.gitlabRelay.enforcedOrgIds: ["*"]
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: rejects an enforced org ID that is not a UUID
+    template: validations.yaml
+    set:
+      global.gitlabRelay.enforcedOrgIds: [org-a]
+    asserts:
+      - failedTemplate:
+          errorPattern: "enforcedOrgIds"
+
+  - it: rejects a non-canonical UUID spelling
+    template: validations.yaml
+    set:
+      global.gitlabRelay.enforcedOrgIds: ["{0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c}"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "enforcedOrgIds"
+
+  - it: rejects a UUID without hyphens
+    template: validations.yaml
+    set:
+      global.gitlabRelay.enforcedOrgIds: ["0b8f3a526c1d4e2a9f7b3d5c8e1a2b4c"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "enforcedOrgIds"
+
+  - it: rejects a wildcard pattern other than an exact "*"
+    template: validations.yaml
+    set:
+      global.gitlabRelay.enforcedOrgIds: ["org-*"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "enforcedOrgIds"
+
+  - it: rejects a valid entry next to an invalid one
+    template: validations.yaml
+    set:
+      global.gitlabRelay.enforcedOrgIds: [0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c, " 0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "enforcedOrgIds"
+
+  - it: rejects a direct env.GITLAB_RELAY_ENFORCED_ORG_IDS override
+    template: validations.yaml
+    set:
+      global.gitlabRelay.enforcedOrgIds: [0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c]
+      env.GITLAB_RELAY_ENFORCED_ORG_IDS: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "env.GITLAB_RELAY_ENFORCED_ORG_IDS is set, which would replace the validated global.gitlabRelay.enforcedOrgIds"
+
+  - it: rejects an env enforced-org list that would skip validation
+    template: validations.yaml
+    set:
+      env.GITLAB_RELAY_ENFORCED_ORG_IDS: org-a,org-b
+    asserts:
+      - failedTemplate:
+          errorPattern: "env.GITLAB_RELAY_ENFORCED_ORG_IDS is set"
 
   - it: rejects the relay without the Enterprise server
     template: validations.yaml

@@ -2,7 +2,7 @@
 {{- if and .Values.enabled $relay.enabled }}
 {{- $name := include "openhands.gitlabRelay.name" . }}
 {{- $port := include "openhands.gitlabRelay.port" . | int }}
-{{- $tlsDir := "/etc/openhands/gitlab-relay-tls" }}
+{{- $tlsDir := include "openhands.gitlabRelay.tlsDir" . }}
 {{- /*
 Direct HTTPS listener for the GitLab relay, started with the Enterprise
 package launcher (python -m server.gitlab_relay). The launcher terminates TLS
@@ -109,14 +109,9 @@ spec:
           {{- include "openhands.caBundle.volumeMount" . | nindent 10 }}
         env:
         {{- include "openhands.gitlabRelay.env" . | nindent 8 }}
-        {{- /* Listener settings exist only on the relay. An entry in .Values.env
-               of the same name already arrives through the inherited env. */}}
-        {{- $listenerEnv := dict "GITLAB_RELAY_TLS_CERT_FILE" (printf "%s/tls.crt" $tlsDir) "GITLAB_RELAY_TLS_KEY_FILE" (printf "%s/tls.key" $tlsDir) "GITLAB_RELAY_LISTEN_PORT" (toString $port) }}
-        {{- range $key := list "GITLAB_RELAY_TLS_CERT_FILE" "GITLAB_RELAY_TLS_KEY_FILE" "GITLAB_RELAY_LISTEN_PORT" }}
-        {{- if not (hasKey ($.Values.env | default dict) $key) }}
-        - name: {{ $key }}
-          value: {{ get $listenerEnv $key | quote }}
-        {{- end }}
-        {{- end }}
+        {{- /* Listener settings exist only on the relay and come from chart
+               wiring once: openhands.gitlabRelay.env drops them from the
+               inherited env and validation rejects them in .Values.env. */}}
+        {{- include "openhands.gitlabRelay.listenerEnv" . | nindent 8 }}
         {{- include "openhands.caBundle.env" . | nindent 8 }}
 {{- end }}

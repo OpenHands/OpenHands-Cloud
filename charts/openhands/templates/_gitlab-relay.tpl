@@ -15,6 +15,47 @@ openhands-gitlab-relay
 8443
 {{- end -}}
 
+{{/*
+Listener settings the relay launcher reads (server/gitlab_relay/__main__.py),
+rendered once from chart wiring by openhands.gitlabRelay.listenerEnv. The
+container port, probes, Service targetPort and NetworkPolicy ports all follow
+openhands.gitlabRelay.port and the mounted TLS Secret, so
+openhands.gitlabRelay.validate rejects these names in .Values.env while the
+relay is enabled instead of letting a shared override drift from them.
+*/}}
+{{- define "openhands.gitlabRelay.listenerEnvNames" -}}
+{{- list "GITLAB_RELAY_LISTEN_HOST" "GITLAB_RELAY_LISTEN_PORT" "GITLAB_RELAY_TLS_CERT_FILE" "GITLAB_RELAY_TLS_KEY_FILE" | toYaml -}}
+{{- end -}}
+
+{{/* Mount path of the relay's TLS Secret (tls.crt, tls.key). */}}
+{{- define "openhands.gitlabRelay.tlsDir" -}}
+/etc/openhands/gitlab-relay-tls
+{{- end -}}
+
+{{/* The relay listener env, from chart wiring only. */}}
+{{- define "openhands.gitlabRelay.listenerEnv" -}}
+{{- $tlsDir := include "openhands.gitlabRelay.tlsDir" . -}}
+- name: GITLAB_RELAY_LISTEN_HOST
+  value: "0.0.0.0"
+- name: GITLAB_RELAY_LISTEN_PORT
+  value: {{ include "openhands.gitlabRelay.port" . | quote }}
+- name: GITLAB_RELAY_TLS_CERT_FILE
+  value: {{ printf "%s/tls.crt" $tlsDir | quote }}
+- name: GITLAB_RELAY_TLS_KEY_FILE
+  value: {{ printf "%s/tls.key" $tlsDir | quote }}
+{{- end -}}
+
+{{/*
+An organization ID accepted in global.gitlabRelay.enforcedOrgIds: the canonical
+8-4-4-4-12 hexadecimal UUID form (either letter case, as the app parses it into
+a UUID), or exactly "*" for every organization. The app treats any entry it
+cannot parse as "every organization", so the chart refuses such entries rather
+than silently widening enforcement.
+*/}}
+{{- define "openhands.gitlabRelay.orgIdPattern" -}}
+^(\*|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+{{- end -}}
+
 {{/* global.gitlabRelay as YAML, empty map when unset. */}}
 {{- define "openhands.gitlabRelay.values" -}}
 {{- dig "gitlabRelay" (dict) (.Values.global | default dict) | toYaml -}}
@@ -41,10 +82,11 @@ render fails if an override turned it into a plain value.
 {{- range $relay.inheritedEnv -}}
 {{- $_ := set $keep (toString .) true -}}
 {{- end -}}
+{{- $listener := include "openhands.gitlabRelay.listenerEnvNames" . | fromYamlArray -}}
 {{- $out := list -}}
 {{- range $entry := include "openhands.env" . | fromYamlArray -}}
 {{- $name := toString (get $entry "name") -}}
-{{- if or (hasKey $keep $name) (hasPrefix "GITLAB_RELAY_" $name) -}}
+{{- if and (or (hasKey $keep $name) (hasPrefix "GITLAB_RELAY_" $name)) (not (has $name $listener)) -}}
 {{- if and (eq $name "SANDBOX_API_KEY") (not (dig "valueFrom" "secretKeyRef" "name" "" $entry)) -}}
 {{- fail "SANDBOX_API_KEY must come from a Secret (the chart's sandbox-api-key secretKeyRef) for the GitLab relay. Remove the plain SANDBOX_API_KEY value from env." -}}
 {{- end -}}
@@ -110,10 +152,24 @@ filtered from), so .Values.env site overrides are what gets validated.
 {{- if not (and (eq $url.scheme "https") (regexMatch $hostPattern (toString $url.hostname)) $portOk (eq $url.path "/api/git-relay/gitlab") (not $url.userinfo) (not $url.query) (not $url.fragment)) -}}
 {{- fail (printf "global.gitlabRelay.baseUrl %q must be the relay Service's in-cluster HTTPS URL on port 443 with path /api/git-relay/gitlab, for example %q." $baseUrl $expected) -}}
 {{- end -}}
-{{- range $relay.enforcedOrgIds -}}
-{{- if or (not (kindIs "string" .)) (not (trim .)) (contains "," .) -}}
-{{- fail (printf "global.gitlabRelay.enforcedOrgIds entries must be non-empty strings without commas, got %v." .) -}}
+{{- /* Listener host, port and TLS files come from chart wiring only, so the
+       probes, Service and NetworkPolicies cannot drift from them. */ -}}
+{{- $siteEnv := .Values.env | default dict -}}
+{{- range $key := include "openhands.gitlabRelay.listenerEnvNames" . | fromYamlArray -}}
+{{- if hasKey $siteEnv $key -}}
+{{- fail (printf "env.%s is set, but the chart owns the GitLab relay listener settings (GITLAB_RELAY_LISTEN_HOST, GITLAB_RELAY_LISTEN_PORT, GITLAB_RELAY_TLS_CERT_FILE, GITLAB_RELAY_TLS_KEY_FILE) and keeps them in step with the container port, probes, Service and NetworkPolicies. Remove it from env; the certificate and key come from global.gitlabRelay.tls.existingSecret." $key) -}}
 {{- end -}}
+{{- end -}}
+{{- $orgIdPattern := include "openhands.gitlabRelay.orgIdPattern" . -}}
+{{- range $relay.enforcedOrgIds -}}
+{{- if or (not (kindIs "string" .)) (not (regexMatch $orgIdPattern .)) -}}
+{{- fail (printf "global.gitlabRelay.enforcedOrgIds entry %q is not an organization UUID in canonical form (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx) or \"*\" for every organization." (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- /* The app reads the enforcement list only from GITLAB_RELAY_ENFORCED_ORG_IDS,
+       and an env entry of that name would replace the validated list. */ -}}
+{{- if hasKey $siteEnv "GITLAB_RELAY_ENFORCED_ORG_IDS" -}}
+{{- fail "env.GITLAB_RELAY_ENFORCED_ORG_IDS is set, which would replace the validated global.gitlabRelay.enforcedOrgIds. Remove it from env and list the organization UUIDs (or \"*\") in global.gitlabRelay.enforcedOrgIds." -}}
 {{- end -}}
 {{- /* The runtime-api service key stays server-side: never in sandbox env. */ -}}
 {{- range $source, $env := dict "global.agentServerEnv" (dig "agentServerEnv" (dict) (.Values.global | default dict)) "agentServerEnv" (.Values.agentServerEnv | default dict) -}}
