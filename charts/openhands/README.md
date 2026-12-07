@@ -1021,6 +1021,11 @@ When enabled, the chart renders:
 - When `sandboxNetworkPolicy.enabled`, the `openhands-secret-proxy-sandbox-egress`
   NetworkPolicy in the sandbox namespace. It lets the same labeled pods reach
   the proxy, which the sandbox egress policy otherwise blocks as a pod address.
+- When the chart manages the root Ingress, it sends `/api/secret-proxy` to a
+  backend with no endpoints. Iron Proxy syncs directly through the in-cluster
+  OpenHands Service. Verify your ingress controller rejects the route without
+  falling back to the app. If you manage your own ingress or gateway, block
+  this path and its subpaths there before enabling the beta.
 - `SECRET_PROXY_ENABLED=true`, `SECRET_PROXY_CONTROL_TOKEN` (from the existing
   token Secret) and `SECRET_PROXY_REQUIRED_EGRESS_GROUP` on the app. These go
   through the chart's env de-duplication, so a key in `env` overrides any of
@@ -1029,7 +1034,9 @@ When enabled, the chart renders:
 
 Only the Iron Proxy pod mounts the CA private key and gets the token as
 `IRON_PROXY_TOKEN`. The Service, the sandboxes and their Sandbox Spec values
-never carry either.
+never carry either. Create a dedicated CA for Iron Proxy. Reusing an
+organization or cluster CA would give the proxy a signing key trusted by other
+workloads and users.
 
 #### Version and compatibility
 
@@ -1069,16 +1076,28 @@ this table there fails the render, except `IRON_CONTROL_PLANE_POLL_INTERVAL`.
 | `IRON_PROXY_UPSTREAM_DENY_CIDRS` | Set only when `sandboxNetworkPolicy.enabled`. For each address family it holds that family's `blockedCIDRs` (`sandboxNetworkPolicy.internet` for IPv4, `sandboxNetworkPolicy.ipv6` for IPv6) when the family is enabled, or the whole family (`0.0.0.0/0` or `::/0`) when it is disabled. Iron Proxy's built-in metadata and loopback ranges are always added, because a custom list would otherwise drop them. Unset, Iron Proxy keeps its built-in list. |
 | `IRON_TLS_CA_CERT` / `IRON_TLS_CA_KEY` | `<ca.mountPath>/ca.crt` and `<ca.mountPath>/ca.key`, mounted from `ca.existingSecret`. |
 
-With `sandboxNetworkPolicy` enabled, the proxy refuses to dial what sandboxes
-are blocked from: the private ranges, and any address family whose internet
-access is disabled. It can't be used to reach them. The
-deny list applies to proxied requests. The proxy can still sync with the app.
-With sandbox network policy enabled, the chart rejects chaining through another
-forward proxy because Iron Proxy must make the final upstream connection. To let grouped sandboxes reach an internal host, such as the relay,
-allow it in `sandboxNetworkPolicy.extraEgress` and list the host in the Sandbox
-Spec's `NO_PROXY`, so that traffic goes direct instead of through the proxy.
+When `sandboxNetworkPolicy` is enabled, Iron Proxy denies requests to the
+blocked IP ranges and to address families whose internet access is disabled.
+A proxy-delivered secret can't authenticate to a host in those ranges. A request
+through Iron Proxy receives 502. Adding the hostname to `NO_PROXY` sends the
+request directly, so the app at that destination receives the placeholder
+without credential substitution.
+
+For direct access to an internal host, such as the relay, allow the destination
+in `sandboxNetworkPolicy.extraEgress` and add its hostname to the Sandbox Spec's
+`NO_PROXY`. With sandbox network policy enabled, the chart also rejects chained
+forward proxies so Iron Proxy checks the address it connects to.
 
 #### Proxy values
+
+Generate a high-entropy control token and create its Secret in the release
+namespace before enabling the proxy.
+
+```sh
+openssl rand -hex 32 | tr -d '\n' |
+  kubectl --namespace openhands create secret generic secret-proxy-control-token \
+    --from-file=control-token=/dev/stdin
+```
 
 ```yaml
 secretProxy:
@@ -1130,11 +1149,17 @@ runtime-api:
         environment:
           HTTPS_PROXY: http://openhands-secret-proxy.<release-namespace>.svc.cluster.local:8443
           https_proxy: http://openhands-secret-proxy.<release-namespace>.svc.cluster.local:8443
-          # Keep every existing entry, and keep the exact internal relay
-          # hostname when you have one.
-          NO_PROXY: localhost,127.0.0.1,<existing entries>,<internal relay hostname>
-          no_proxy: localhost,127.0.0.1,<existing entries>,<internal relay hostname>
+          # Use the exact app hostname and preserve existing bypass entries.
+          NO_PROXY: localhost,127.0.0.1,<app hostname>,<existing entries>,<internal relay hostname>
+          no_proxy: localhost,127.0.0.1,<app hostname>,<existing entries>,<internal relay hostname>
 ```
+
+Include the hostname of the OpenHands app itself in both bypass variables so
+the agent server sends event callbacks, LLM key refreshes, and requests to the
+app's MCP endpoint directly. If the app resolves to an internal load balancer,
+make sure that address is allowed under `sandboxNetworkPolicy.ingressController`.
+Include any other hostnames intended to use that direct rule or
+`sandboxNetworkPolicy.extraEgress` in both bypass variables.
 
 With `count: 0`, the spec keeps no warm pool. Every sandbox that uses it is a
 fresh launch built from the spec, with its egress group label and proxy env
@@ -1168,11 +1193,19 @@ succeeded or that its policy is current. Before you rely on the proxy:
 3. From a sandbox of the labeled spec, confirm that HTTPS traffic goes through
    the proxy and that hosts in `NO_PROXY` bypass it. From a sandbox of another
    spec, confirm that it can't connect to the proxy.
-4. Confirm that `git` over HTTPS to public hosts and the relay still verifies
+4. Start a conversation with the grouped Sandbox Spec. Confirm that the app
+   receives its events over the configured hostname, including when that name
+   resolves privately.
+5. Confirm that the app's ingress rejects the sync route and that Iron Proxy
+   still syncs through the in-cluster Service.
+6. Confirm that `git` over HTTPS to public hosts and the relay still verifies
    TLS.
 
-The ingress policy admits only the labeled sandbox pods. Kubelet probes usually
-still reach the pod, but whether they do depends on the network plugin.
+A live placeholder can be redeemed by any client that can reach Iron Proxy, on
+the secret's approved destinations. Keep `secretProxy.networkPolicy.enabled`
+on unless you enforce an equivalent policy that limits who can reach the proxy.
+Your cluster must enforce that policy. Kubelet probe behavior varies by network
+plugin.
 
 ## Upgrading
 

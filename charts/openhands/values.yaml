@@ -1282,7 +1282,8 @@ secretProxy:
     # Optional IRON_CONTROL_PLANE_POLL_INTERVAL. Empty uses Iron Proxy's
     # default.
     pollInterval: ""
-    # Existing Secret with the CA that Iron Proxy signs intercepted TLS with.
+    # Existing Secret with a dedicated Iron Proxy CA. Use a CA trusted only
+    # by its sandboxes.
     # It is mounted read-only into the Iron Proxy pod only, as ca.crt and
     # ca.key under mountPath, and passed as IRON_TLS_CA_CERT and
     # IRON_TLS_CA_KEY. Sandboxes get the public certificate only (see the
@@ -1339,6 +1340,7 @@ secretProxy:
   networkPolicy:
     # Ingress policy on the Iron Proxy pods. It admits the sandbox pods
     # described under secretProxy.sandbox, on the two listener ports only.
+    # Disable only if the cluster enforces an equivalent ingress policy.
     enabled: true
   sandbox:
     # Required when secretProxy.enabled. Lowercase letters, digits and '-',
