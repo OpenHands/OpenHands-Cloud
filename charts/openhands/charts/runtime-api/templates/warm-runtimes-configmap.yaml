@@ -44,6 +44,9 @@
 {{- if not $base }}
 {{- fail (printf "warmRuntimes.fuse.baseName %q matches no warm config name" $baseName) }}
 {{- end }}
+{{- if $base.egress_group }}
+{{- fail (printf "warmRuntimes.fuse.baseName %q sets egress_group; a fuse pool cannot use a grouped Sandbox Spec. Pick an ungrouped base." $baseName) }}
+{{- end }}
 {{- $fuseyVersion := .Values.global.fuseyImage.version | toString }}
 {{- $fuseImage := $fuse.image | default (printf "%s:%s-fusey%s" .Values.global.fuseyImage.repository .Values.global.agentServerImage.tag $fuseyVersion) }}
 {{- $entry := deepCopy $base }}

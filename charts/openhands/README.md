@@ -1033,15 +1033,29 @@ never carry either.
 
 #### Version and compatibility
 
-| Component | Requirement |
-| --- | --- |
-| Iron Proxy | `0.61.0` (`secretProxy.ironProxy.image.tag`). The env contract below was checked against the public `v0.61.0` tag. Recheck it before you change the tag. |
-| OpenHands Enterprise app | A release that serves `/api/secret-proxy/api/v1/proxy/sync` and reads `SECRET_PROXY_ENABLED`, `SECRET_PROXY_CONTROL_TOKEN` and `SECRET_PROXY_REQUIRED_EGRESS_GROUP`. |
-| Runtime API | A release that puts the `sandbox.openhands.dev/egress-group` label on a named Sandbox Spec's pods, as the Runtime API README describes. |
-| Cluster | A network plugin that enforces NetworkPolicy (see Sandbox Network Isolation). |
+The proxy works only when the app and the Runtime API images support it. The
+chart's bundled images don't support it yet:
 
-The chart sets these Iron Proxy 0.61.0 variables. `secretProxy.ironProxy.env`
-overrides any of them by name.
+| Component | Bundled by this chart | Requirement |
+| --- | --- | --- |
+| Iron Proxy | `0.61.0` (`secretProxy.ironProxy.image.tag`, no default repository) | `0.61.0`. The env contract below was checked against the public `v0.61.0` tag. Recheck it before you change the tag. |
+| OpenHands Enterprise app | `1.106.0` (`image.tag`). It doesn't serve the Secret Proxy endpoints. | A release with the Secret Proxy sync endpoint (`/api/secret-proxy/api/v1/proxy/sync`) that reads `SECRET_PROXY_ENABLED`, `SECRET_PROXY_CONTROL_TOKEN` and `SECRET_PROXY_REQUIRED_EGRESS_GROUP`. That work (OpenHands/enterprise#1655 and OpenHands/enterprise#1679) was not released when this was written. |
+| Runtime API | `0.20.0` (`runtime-api.image.tag`). It doesn't support egress groups. | A release that accepts `egress_group` on a Sandbox Spec and `SANDBOX_EGRESS_GROUPS`, and labels the pods `sandbox.openhands.dev/egress-group`. That work (OpenHands/runtime-api#860) was not released when this was written. |
+| Cluster | n/a | A network plugin that enforces NetworkPolicy (see Sandbox Network Isolation). |
+
+No minimum release is named here because none has shipped yet. Before you
+enable the proxy, set `image.tag` and `runtime-api.image.tag` to releases whose
+notes include this support. With the bundled versions nothing fails loudly:
+
+- An older Runtime API may ignore `egress_group` and start the spec's pods
+  without the label, so the proxy's NetworkPolicy refuses them.
+- If the app doesn't serve the sync endpoint, Iron Proxy logs a warning and
+  keeps retrying. A managed proxy refuses requests until its first sync
+  succeeds, but its TCP probes still report Ready. See "Qualify before use".
+
+The chart sets these Iron Proxy 0.61.0 variables. Use `secretProxy.ironProxy.env`
+for other Iron Proxy settings, such as `IRON_LOG_LEVEL`. Setting any variable in
+this table there fails the render, except `IRON_CONTROL_PLANE_POLL_INTERVAL`.
 
 | Variable | Source |
 | --- | --- |
@@ -1050,8 +1064,18 @@ overrides any of them by name.
 | `IRON_CONTROL_PLANE_POLL_INTERVAL` | `ironProxy.pollInterval`. Omitted when empty. |
 | `IRON_PROXY_TUNNEL_LISTEN` | `:<tunnelPort>`. Explicit HTTP CONNECT. |
 | `IRON_PROXY_HTTP_LISTEN` | `:<httpPort>`. |
-| `IRON_DNS_PROXY_IP` | `ironProxy.dnsProxyIP`. Required, and must be a literal IP. |
+| `IRON_PROXY_HTTPS_LISTEN` | `127.0.0.1:8444`, or `8445`/`8446` if a listener above uses that port. The transparent HTTPS listener is unused. Pinning it keeps it off the privileged default `:443`, so the non-root pod needs no `NET_BIND_SERVICE`. |
+| `IRON_DNS_ENABLED` | `false`. Sandboxes reach the proxy through `HTTPS_PROXY`, so the DNS server (default `:53`) is off. |
+| `IRON_PROXY_UPSTREAM_DENY_CIDRS` | Set only when `sandboxNetworkPolicy.enabled`. For each address family it holds that family's `blockedCIDRs` (`sandboxNetworkPolicy.internet` for IPv4, `sandboxNetworkPolicy.ipv6` for IPv6) when the family is enabled, or the whole family (`0.0.0.0/0` or `::/0`) when it is disabled. Iron Proxy's built-in metadata and loopback ranges are always added, because a custom list would otherwise drop them. Unset, Iron Proxy keeps its built-in list. |
 | `IRON_TLS_CA_CERT` / `IRON_TLS_CA_KEY` | `<ca.mountPath>/ca.crt` and `<ca.mountPath>/ca.key`, mounted from `ca.existingSecret`. |
+
+With `sandboxNetworkPolicy` enabled, the proxy refuses to dial what sandboxes
+are blocked from: the private ranges, and any address family whose internet
+access is disabled. It can't be used to reach them. The
+deny list applies only to proxied requests, not to the proxy's own sync with
+the app. To let grouped sandboxes reach an internal host, such as the relay,
+allow it in `sandboxNetworkPolicy.extraEgress` and list the host in the Sandbox
+Spec's `NO_PROXY`, so that traffic goes direct instead of through the proxy.
 
 #### Proxy values
 
@@ -1065,7 +1089,6 @@ secretProxy:
       repository: registry.example.com/mirror/iron-proxy
       tag: "0.61.0"
     controlPlaneUrl: http://openhands-service.<release-namespace>.svc.cluster.local:3000/api/secret-proxy
-    dnsProxyIP: "<literal IP>"
     ca:
       existingSecret: secret-proxy-ca             # keys: tls.crt, tls.key
   sandbox:
@@ -1115,7 +1138,7 @@ runtime-api:
 With `count: 0`, the spec keeps no warm pool. Every sandbox that uses it is a
 fresh launch built from the spec, with its egress group label and proxy env
 set, rather than a claimed prewarmed pod. It is not a fuse spec: leave
-`fuse_s3_mount` unset, and don't name it as `warmRuntimes.fuse.baseName`. Its
+`fuse_s3_mount` unset. Naming a spec with `egress_group` as `warmRuntimes.fuse.baseName` fails the render. Its
 sandboxes then get the normal persistent workspace volume, and no derived fuse
 pool copies its proxy settings. Specs without `egress_group` render as before
 and get no proxy env.

@@ -150,7 +150,6 @@
             "replicas": { "type": "integer", "minimum": 1 },
             "controlPlaneUrl": { "type": "string" },
             "pollInterval": { "type": "string" },
-            "dnsProxyIP": { "type": "string" },
             "ca": {
               "type": "object",
               "properties": {
@@ -172,7 +171,9 @@
         },
         "sandbox": {
           "type": "object",
-          "properties": { "egressGroup": { "type": "string" } }
+          "properties": {
+            "egressGroup": { "type": "string", "pattern": "^$|^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" }
+          }
         }
       }
     },
