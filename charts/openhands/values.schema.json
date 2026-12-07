@@ -159,8 +159,8 @@
                 "mountPath": { "type": "string", "minLength": 1 }
               }
             },
-            "tunnelPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
-            "httpPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "tunnelPort": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+            "httpPort": { "type": "integer", "minimum": 1024, "maximum": 65535 },
             "args": { "type": "array", "items": { "type": "string" } },
             "env": { "type": "object" }
           }

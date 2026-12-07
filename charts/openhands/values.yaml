@@ -1293,7 +1293,7 @@ secretProxy:
       keyKey: tls.key
       mountPath: /etc/iron-proxy/ca
     # Listeners. Both are on the sandbox-facing Service, and nothing else is.
-    # They must differ, and neither can be 9090 (Iron Proxy's metrics port).
+    # Use distinct ports from 1024 through 65535, excluding the metrics port 9090.
     # tunnelPort: explicit HTTP CONNECT (IRON_PROXY_TUNNEL_LISTEN). Point the
     #   Sandbox Spec's HTTPS_PROXY at this port.
     # httpPort: HTTP (IRON_PROXY_HTTP_LISTEN).

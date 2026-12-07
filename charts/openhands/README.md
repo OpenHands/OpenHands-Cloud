@@ -1072,8 +1072,9 @@ this table there fails the render, except `IRON_CONTROL_PLANE_POLL_INTERVAL`.
 With `sandboxNetworkPolicy` enabled, the proxy refuses to dial what sandboxes
 are blocked from: the private ranges, and any address family whose internet
 access is disabled. It can't be used to reach them. The
-deny list applies only to proxied requests, not to the proxy's own sync with
-the app. To let grouped sandboxes reach an internal host, such as the relay,
+deny list applies to proxied requests. The proxy can still sync with the app.
+With sandbox network policy enabled, the chart rejects chaining through another
+forward proxy because Iron Proxy must make the final upstream connection. To let grouped sandboxes reach an internal host, such as the relay,
 allow it in `sandboxNetworkPolicy.extraEgress` and list the host in the Sandbox
 Spec's `NO_PROXY`, so that traffic goes direct instead of through the proxy.
 
