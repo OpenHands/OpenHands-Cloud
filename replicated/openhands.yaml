@@ -37,6 +37,11 @@ spec:
         GIT_SSL_CAINFO: /etc/openhands/ca-bundle/ca-bundle.crt
         CURL_CA_BUNDLE: /etc/openhands/ca-bundle/ca-bundle.crt
         NODE_EXTRA_CA_CERTS: /etc/openhands/ca-bundle/ca-bundle.crt
+        OPENHANDS_TRAJECTORY_SHADOW_IDS: '1aef6f98-65ee-452b-acca-dc2a29a20e78,d001530b-a2b6-498d-a1d9-8be473d9df74,f612ac13-1936-4e6a-9d80-8172ea953db6,79bf2892-92b8-4416-9769-f0890512d31b,1f5f1920-e6df-48e8-989d-6c00a51700ea,1c0e0bf9-3b1e-494c-aca6-a6dd744bd20f,793fb863-7152-49b2-a0a9-7cc35f1b4506,795fbdb5-3188-4d80-989f-dd0ec503567e,118b458f-0fae-4466-b2f4-88c12986b6be,ed73edc9-9d7e-429a-92ff-47fdae3b9909'
+        OPENHANDS_TRAJECTORY_SHADOW_SPOOL: /tmp/oh-trajectory/shadow
+        OPENHANDS_TRAJECTORY_WITNESS_SPOOL: /tmp/oh-trajectory/witness
+        OPENHANDS_TRAJECTORY_SHADOW_ORIGIN: interactive
+        OPENHANDS_TRAJECTORY_CLOUD_URL: https://app.shared-1.replicated.all-hands-testing.dev/api/v1/webhooks
 
     image:
       repository: 'images.r9.all-hands.dev/proxy/{{repl LicenseFieldValue "appSlug"}}/ghcr.io/openhands/enterprise-server'
@@ -56,6 +61,7 @@ spec:
       mode: 'repl{{ ConfigOption "budget_reconcile_gate_mode" }}'
 
     env:
+      OPENHANDS_TRAJECTORY_CLOUD_IDS: '1aef6f98-65ee-452b-acca-dc2a29a20e78,d001530b-a2b6-498d-a1d9-8be473d9df74,f612ac13-1936-4e6a-9d80-8172ea953db6,79bf2892-92b8-4416-9769-f0890512d31b,1f5f1920-e6df-48e8-989d-6c00a51700ea,1c0e0bf9-3b1e-494c-aca6-a6dd744bd20f,793fb863-7152-49b2-a0a9-7cc35f1b4506,795fbdb5-3188-4d80-989f-dd0ec503567e,118b458f-0fae-4466-b2f4-88c12986b6be,ed73edc9-9d7e-429a-92ff-47fdae3b9909'
       ENABLE_AUTOMATIONS: 'repl{{ ConfigOptionEquals "automations_enabled" "1" }}'
       OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_AUTOMATIONS: 'repl{{ ConfigOptionEquals "automations_enabled" "1" }}'
       KEYCLOAK_ADMIN_CLIENT_ID: openhands-provisioner
