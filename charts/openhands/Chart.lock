@@ -27,7 +27,7 @@ dependencies:
   repository: https://charts.rustfs.com/
   version: 1.0.1
 - name: crd-check
-  repository: oci://ghcr.io/openhands/helm-charts
+  repository: file://../crd-check
   version: 0.1.0
 - name: runtime-api
   repository: ""
@@ -47,5 +47,5 @@ dependencies:
 - name: device-plugin
   repository: ""
   version: '*'
-digest: sha256:f73cccba249ecb9d2b27b003a799944a33aab6779ec4c79628febf6a5ec60bcb
-generated: "2026-10-13T10:52:52.608453-05:00"
+digest: sha256:1696d0fe2f694d5d0b6a476c49af6b40f039f691fe20bca88f6db8b6cbd3ba09
+generated: "2026-12-07T16:38:53.377438+01:00"
