@@ -6,7 +6,7 @@ dependencies:
   repository: oci://quay.io/jetstack/charts
   version: 0.22.1
 - name: crd-check
-  repository: oci://ghcr.io/openhands/helm-charts
+  repository: file://../crd-check
   version: 0.1.0
-digest: sha256:8558f94d00360b9bd0d85fec4a0f07c23892117f06f2f7706366148df99ec354
-generated: "2026-11-17T14:21:03.031099377Z"
+digest: sha256:06d9000780b6a860bd11844cd9df1bc418cf76780aae08e9644e59477a5866d2
+generated: "2026-12-07T16:38:29.069039+01:00"
