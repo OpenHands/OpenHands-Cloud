@@ -20,7 +20,8 @@ spec:
       # admin-supplied custom image). The default tag is pinned in the chart's
       # global.agentServerImage.
       agentServerImage:
-        repository: 'images.r9.all-hands.dev/proxy/{{repl LicenseFieldValue "appSlug"}}/ghcr.io/openhands/agent-server'
+        repository: 'images.r9.all-hands.dev/proxy/{{repl LicenseFieldValue "appSlug"}}/ghcr.io/openhands/agent-server-turn-snapshot'
+        tag: 'cbe7e289f9117877163a09f273b8ea08853c1856-47831678047-1-amd64'
       # Fusey-enabled variant of the image above, for the fuse warm pool. The
       # tag is derived from agentServerImage.tag and the chart's pinned version.
       fuseyImage:
@@ -37,6 +38,8 @@ spec:
         GIT_SSL_CAINFO: /etc/openhands/ca-bundle/ca-bundle.crt
         CURL_CA_BUNDLE: /etc/openhands/ca-bundle/ca-bundle.crt
         NODE_EXTRA_CA_CERTS: /etc/openhands/ca-bundle/ca-bundle.crt
+        TURN_CAPTURE_ENABLED: "1"
+        TURN_CAPTURE_BROKER_URL: http://openhands-runtime-api:5000
 
     image:
       repository: 'images.r9.all-hands.dev/proxy/{{repl LicenseFieldValue "appSlug"}}/ghcr.io/openhands/enterprise-server'
@@ -533,7 +536,7 @@ spec:
       # is the broker URL the sandboxes call. The credentials are the bundled
       # MinIO's svcaccts pair, as for the automation filestore below.
       fuseMount:
-        enabled: repl{{ ConfigOptionEquals "computed_sandbox_fuse_enabled" "true" }}
+        enabled: true
         storageProvider: s3
         bucket: runtime-api-workspaces
         s3:
