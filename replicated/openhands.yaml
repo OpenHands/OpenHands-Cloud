@@ -21,7 +21,7 @@ spec:
       # global.agentServerImage.
       agentServerImage:
         repository: 'images.r9.all-hands.dev/proxy/{{repl LicenseFieldValue "appSlug"}}/ghcr.io/openhands/agent-server-turn-snapshot'
-        tag: 'cbe7e289f9117877163a09f273b8ea08853c1856-47831678047-1-amd64'
+        tag: '4e5a5884deab06da2d7ffe3f6e6ee2b81f425d75-47848424001-1-amd64'
       # Fusey-enabled variant of the image above, for the fuse warm pool. The
       # tag is derived from agentServerImage.tag and the chart's pinned version.
       fuseyImage:
