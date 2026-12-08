@@ -1,6 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from "@playwright/test";
 
 import { ConversationPage, HomePage } from "../pages";
 import { Cleanup } from "../utils/cleanup";
@@ -10,10 +15,12 @@ import { runUser } from "../utils/config";
  * Personal secrets reach the agent's sandbox.
  *
  * The test saves a personal secret through the API the Settings > Secrets page
- * uses, starts a conversation, and asks the agent to hash `$<secret name>` in
- * the sandbox. The agent server masks secret values in tool output, so the
- * test asserts the SHA-256 of the value instead: the hash is not in the prompt,
- * and a sandbox without the secret hashes an empty string instead.
+ * uses, replaces its value from that page's Edit form, starts a conversation,
+ * and asks the agent to hash `$<secret name>` in the sandbox. The agent server
+ * masks secret values in tool output, so the test asserts the SHA-256 of the
+ * value instead: the hash is not in the prompt, and a sandbox without the
+ * secret hashes an empty string instead. Only the replacement value's hash
+ * passes, so the test also fails if Edit keeps the original value.
  *
  * It runs as the New User only, so the shared Returning User's secrets are
  * never written. `afterEach` deletes the conversation and the secret.
@@ -43,6 +50,14 @@ async function conversationIdsSince(
   return items.map(({ id }) => id);
 }
 
+function waitForSecretSave(page: Page) {
+  return page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === SECRETS_PATH,
+  );
+}
+
 test.describe("personal secrets", () => {
   const cleanup = new Cleanup();
 
@@ -60,7 +75,8 @@ test.describe("personal secrets", () => {
 
     const name = `E2E_SECRET_${randomBytes(6).toString("hex").toUpperCase()}`;
     const value = `oh-e2e-${randomBytes(16).toString("hex")}`;
-    const expectedHash = createHash("sha256").update(value).digest("hex");
+    const replacement = `oh-e2e-${randomBytes(16).toString("hex")}`;
+    const expectedHash = createHash("sha256").update(replacement).digest("hex");
     const { request } = page;
 
     await test.step("Save a personal secret", async () => {
@@ -76,6 +92,23 @@ test.describe("personal secrets", () => {
           throw await failure(`delete secret ${name}`, deleted);
         }
       });
+    });
+
+    await test.step("Replace the secret's value from the Settings > Secrets Edit form", async () => {
+      await page.goto("/settings/secrets");
+      await expect(page.getByTestId("secrets-settings-screen")).toBeVisible({
+        timeout: 30_000,
+      });
+      const row = page.getByTestId("secret-item").filter({ hasText: name });
+      await row.getByTestId("edit-secret-button").click();
+      const form = page.getByTestId("edit-secret-form");
+      await expect(form).toBeVisible();
+      await form.getByTestId("value-input").fill(replacement);
+      const saved = waitForSecretSave(page);
+      await form.getByTestId("submit-button").click();
+      expect((await saved).ok(), `saving the new value of ${name}`).toBe(true);
+      await expect(form).toBeHidden();
+      await expect(row).toBeVisible();
     });
 
     await test.step("The agent hashes the secret in the sandbox", async () => {
