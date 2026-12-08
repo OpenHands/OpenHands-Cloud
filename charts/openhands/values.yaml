@@ -849,6 +849,12 @@ litellm-helm:
       request_timeout: 600
       context_window_fallbacks: []
       allowed_fails: 3
+      # Verbose LiteLLM logs and structured JSON log output. Off by default;
+      # set litellm-helm.proxy_config.litellm_settings.set_verbose / json_logs
+      # to true to enable, e.g. from the Replicated admin console troubleshooting
+      # section or via --set on a Helm install.
+      set_verbose: false
+      json_logs: false
     router_settings:
       retry_policy:
         # Return provider rate limits (429) to the agent instead of retrying them
