@@ -194,6 +194,18 @@
     secretKeyRef:
       name: {{ .Values.sessions.existingSecret }}
       key: jwt-secret
+- name: JWT_SECRET_FALLBACKS
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.sessions.existingSecret }}
+      key: jwt-secret-fallbacks
+      optional: true
+- name: JWT_SECRET_RECOVERY_KEYS
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.sessions.existingSecret }}
+      key: jwt-secret-recovery-keys
+      optional: true
 {{- end }}
 {{- if .Values.allowedUsers }}
 - name: GITHUB_USER_LIST_FILE
