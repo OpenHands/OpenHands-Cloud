@@ -13,7 +13,7 @@ tests:
   - it: references both optional keys in every JWT secret consumer
     set:
       enabled: true
-      sessions.existingSecret: jwt-secret
+      sessions.existingSecret: custom-session-secret
       appConversationStartTaskClean.enabled: true
       budgetMaintenance.enabled: true
       maintenanceTasks.enabled: true
@@ -27,7 +27,7 @@ tests:
             name: JWT_SECRET
             valueFrom:
               secretKeyRef:
-                name: jwt-secret
+                name: custom-session-secret
                 key: jwt-secret
       - template: deployment.yaml
         contains:
@@ -36,7 +36,7 @@ tests:
             name: JWT_SECRET_FALLBACKS
             valueFrom:
               secretKeyRef:
-                name: jwt-secret
+                name: custom-session-secret
                 key: jwt-secret-fallbacks
                 optional: true
       - template: deployment.yaml
@@ -46,7 +46,7 @@ tests:
             name: JWT_SECRET_RECOVERY_KEYS
             valueFrom:
               secretKeyRef:
-                name: jwt-secret
+                name: custom-session-secret
                 key: jwt-secret-recovery-keys
                 optional: true
       - template: integration-events-deployment.yaml
@@ -169,3 +169,15 @@ tests:
         contains:
           path: spec.template.spec.initContainers[?(@.name=="litellm-config")].env
           content: *recovery
+
+  - it: omits rotation key references without a session Secret
+    set:
+      enabled: true
+      sessions.existingSecret: ""
+    asserts:
+      - template: deployment.yaml
+        notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="JWT_SECRET_FALLBACKS")]
+      - template: deployment.yaml
+        notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="JWT_SECRET_RECOVERY_KEYS")]
