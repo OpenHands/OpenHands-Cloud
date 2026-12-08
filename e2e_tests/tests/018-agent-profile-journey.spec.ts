@@ -134,7 +134,10 @@ test.describe("agent profile journey: create, select, launch", () => {
       await llmSelector.pressSequentially(llmProfileName as string);
       await page
         .getByRole("option", {
-          name: new RegExp(`^${escapeRegExp(llmProfileName as string)}`),
+          // Not followed by a name character, so "sonnet-5" skips "sonnet-5-5".
+          name: new RegExp(
+            `^${escapeRegExp(llmProfileName as string)}(?![\\w.-])`,
+          ),
         })
         .click();
 
