@@ -134,7 +134,7 @@ test.describe("agent profile journey: create, select, launch", () => {
       await llmSelector.pressSequentially(llmProfileName as string);
       await page
         .getByRole("option", {
-          // Another profile can extend this name, as "default-2" extends "default".
+          // Match the exact name: another profile can extend it, such as "default-2".
           name: new RegExp(
             `^${escapeRegExp(llmProfileName as string)}(?![\\w.-])`,
           ),
