@@ -706,6 +706,14 @@ tests:
       - failedTemplate:
           errorPattern: "tls.existingSecret is empty"
 
+  - it: rejects env.GITLAB_RELAY_BASE_URL overriding global.gitlabRelay.baseUrl
+    template: validations.yaml
+    set:
+      env.GITLAB_RELAY_BASE_URL: https://relay.example.com/api/git-relay/gitlab
+    asserts:
+      - failedTemplate:
+          errorPattern: "env.GITLAB_RELAY_BASE_URL is set, which would override the validated global.gitlabRelay.baseUrl"
+
   - it: rejects a public or arbitrary hostname
     template: validations.yaml
     set:

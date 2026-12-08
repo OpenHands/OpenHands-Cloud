@@ -171,6 +171,9 @@ filtered from), so .Values.env site overrides are what gets validated.
 {{- if hasKey $siteEnv "GITLAB_RELAY_ENFORCED_ORG_IDS" -}}
 {{- fail "env.GITLAB_RELAY_ENFORCED_ORG_IDS is set, which would replace the validated global.gitlabRelay.enforcedOrgIds. Remove it from env and list the organization UUIDs (or \"*\") in global.gitlabRelay.enforcedOrgIds." -}}
 {{- end -}}
+{{- if hasKey $siteEnv "GITLAB_RELAY_BASE_URL" -}}
+{{- fail "env.GITLAB_RELAY_BASE_URL is set, which would override the validated global.gitlabRelay.baseUrl for the app while runtime-api warm-sandbox NO_PROXY still derives from global.gitlabRelay.baseUrl only. Remove it from env and set the relay URL in global.gitlabRelay.baseUrl." -}}
+{{- end -}}
 {{- /* The runtime-api service key stays server-side: never in sandbox env. */ -}}
 {{- range $source, $env := dict "global.agentServerEnv" (dig "agentServerEnv" (dict) (.Values.global | default dict)) "agentServerEnv" (.Values.agentServerEnv | default dict) -}}
 {{- if hasKey $env "SANDBOX_API_KEY" -}}

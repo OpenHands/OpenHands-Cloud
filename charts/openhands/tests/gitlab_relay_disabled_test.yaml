@@ -103,6 +103,7 @@ tests:
       env.GITLAB_RELAY_LISTEN_PORT: "9443"
       env.GITLAB_RELAY_TLS_CERT_FILE: /custom/tls.crt
       env.GITLAB_RELAY_ENFORCED_ORG_IDS: org-a
+      env.GITLAB_RELAY_BASE_URL: https://relay.example.com/api/git-relay/gitlab
     asserts:
       - hasDocuments:
           count: 0
