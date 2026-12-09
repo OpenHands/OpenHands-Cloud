@@ -174,6 +174,21 @@ with `python -m server.gitlab_relay`. Sandboxes reach it directly over TLS
 through a ClusterIP Service on port 443, so the relay sees each sandbox's own
 pod IP. No Ingress routes to it. See `examples/gitlab-relay.yaml`.
 
+Brokered GitLab conversations start without the full user keys
+`OPENHANDS_API_KEY` and `MCP_API_KEY` or the built-in OpenHands MCP connection.
+With the relay enabled, `global.gitlabRelay.enforcedOrgIds`
+(`GITLAB_RELAY_ENFORCED_ORG_IDS`) extends this to every new conversation
+in the listed organizations, including GitHub conversations and
+conversations without a repository.
+
+During the beta, use ordinary Git HTTPS commands to clone, fetch, and push
+through the relay. You can still use separately configured MCP connections
+that do not depend on the withheld keys.
+The built-in pull request and merge request shortcuts and Tavily tools (where
+configured) are unavailable in these conversations. To open a pull request
+or merge request, use your Git provider's web interface or a separately
+configured integration.
+
 What the chart renders:
 
 - The relay Deployment. It terminates TLS with an existing `kubernetes.io/tls`
