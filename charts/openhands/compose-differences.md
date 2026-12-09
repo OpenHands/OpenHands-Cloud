@@ -19,8 +19,6 @@ These change what a user sees or can do. Each one is either fixed in Helm or giv
 | `ENABLE_LEGACY_LITELLM` | Compose: each user brings an LLM key; no LiteLLM proxy. Helm: the LiteLLM proxy is on, with budgets. | Production installs use the LiteLLM proxy for managed models and budgets. Compose has each user bring a key. |
 | `RATE_LIMITING_ENABLED` | Compose turns rate limiting off. Helm leaves it on. | Production installs keep rate limiting on. Compose turns it off for one evaluator. |
 | `OH_APP_CONVERSATION_SANDBOX_GROUPING_STRATEGY` | Compose shares a sandbox between conversations. Helm gives each conversation its own sandbox. | Helm installs need each conversation in its own sandbox. Compose shares sandboxes to run faster on one local machine. |
-| `ENABLE_POSTHOG_ANALYTICS` | Compose sends backend analytics to PostHog. Helm does not. | Product analytics cover the Compose evaluator funnel only (OHE-3657). Helm installs stay off. |
-| `POSTHOG_CLIENT_KEY` | Compose sets a real PostHog key. Helm sets a placeholder. | Same as `ENABLE_POSTHOG_ANALYTICS`. With analytics off, Helm sends nothing, so its key is unused. |
 
 ## Not compared
 
@@ -30,7 +28,8 @@ These names differ in the rendered environment, but not in what a user sees. The
 
 - Both show Automations. Helm sets `true` because the bundled service has a URL. Compose leaves it unset, and the app default is `true`: `ENABLE_AUTOMATIONS`
 - Helm sets `true`, which is the app default: `DUPLICATE_EMAIL_CHECK`
-- Compose sets `false`, which is the app default: `ENABLE_BILLING`
+- Compose sets `false`, which is the app default: `ENABLE_BILLING`, `ENABLE_POSTHOG_ANALYTICS`
+- Neither sends product analytics, so the key is unused. Helm sets a placeholder, and Compose leaves it empty: `POSTHOG_CLIENT_KEY`
 - The enterprise-server image already sets the same value: `OH_LLM_MODEL_KIND`
 - Helm sets `10`, which is the app default: `OH_SANDBOX_MAX_NUM_SANDBOXES`
 
@@ -47,6 +46,7 @@ Helm runs on Kubernetes and Compose runs on one Docker host, so these connect di
 - Public hostnames and URLs: `LAMINAR_WEB_HOST`, `OH_WEB_URL`, `PERMITTED_CORS_ORIGINS`, `WEB_HOST`
 - LiteLLM proxy connection: `LITE_LLM_API_KEY`, `LITE_LLM_API_URL`, `LITE_LLM_TEAM_ID`, `OPENHANDS_PROVIDER_BASE_URL`
 - Log format for the cluster log collector: `LOG_JSON`, `LOG_JSON_LEVEL_KEY`
+- Compose selects its Azure DevOps service implementation explicitly. Helm leaves the setting unset: `OPENHANDS_AZURE_DEVOPS_DEFAULT_SERVICE_CLS`
 - Server class and integration wiring: `OH_RESOLVER_LABEL`, `OPENHANDS_CONFIG_CLS`, `OPENHANDS_GITHUB_SERVICE_CLS`, `OPENHANDS_GITLAB_SERVICE_CLS`
 - Sandbox runtime: Kubernetes runtime API in Helm, local Docker in Compose: `OH_SANDBOX_SPEC_DEFAULT_SPEC_NAME`, `OH_SANDBOX_SPEC_KIND`, `OH_SANDBOX_WEB_URL`, `RUNTIME`, `RUNTIME_URL_PATTERN`, `SANDBOX_API_KEY`, `SANDBOX_CONTAINER_URL_PATTERN`, `SANDBOX_DOCKER_NETWORK`, `SANDBOX_HOST_PORT`, `SANDBOX_INTERNAL_URL`, `SANDBOX_PAUSE_ON_SHUTDOWN`, `SANDBOX_REMOTE_RUNTIME_API_TIMEOUT`, `SANDBOX_REMOTE_RUNTIME_API_URL`
 - Redis connection: `REDIS_HOST`, `REDIS_PASSWORD`, `REDIS_PORT`
