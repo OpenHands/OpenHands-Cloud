@@ -43,6 +43,7 @@ Helm runs on Kubernetes and Compose runs on one Docker host, so these connect di
 - Database connection: `DB_HOST`, `DB_NAME`, `DB_PASS`, `DB_SSL_MODE`, `DB_USER`, `PGSSLMODE`
 - File storage: bucket in Helm, local volume in Compose: `FILE_STORE`, `FILE_STORE_PATH`
 - Secret reference: `JWT_SECRET`
+- Helm reads optional JWT rotation keys from its session Secret. Compose leaves them unset by default: `JWT_SECRET_FALLBACKS`, `JWT_SECRET_RECOVERY_KEYS`
 - Public hostnames and URLs: `LAMINAR_WEB_HOST`, `OH_WEB_URL`, `PERMITTED_CORS_ORIGINS`, `WEB_HOST`
 - LiteLLM proxy connection: `LITE_LLM_API_KEY`, `LITE_LLM_API_URL`, `LITE_LLM_TEAM_ID`, `OPENHANDS_PROVIDER_BASE_URL`
 - Log format for the cluster log collector: `LOG_JSON`, `LOG_JSON_LEVEL_KEY`
