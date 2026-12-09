@@ -8,6 +8,7 @@ on:
       - 'replicated/config.yaml'
       - 'replicated/openhands.yaml'
       - 'scripts/test_keycloak_realm_template.py'
+      - 'scripts/test_laminar_nginx_proxy_host.py'
       - 'scripts/test_openhands_secrets_template.py'
       - 'scripts/test_sandbox_image_pull_secret.py'
       - 'scripts/test_replicated_llm_provider_routes.py'
@@ -42,6 +43,7 @@ jobs:
         run: >-
           python3 -m pytest
           scripts/test_keycloak_realm_template.py
+          scripts/test_laminar_nginx_proxy_host.py
           scripts/test_openhands_secrets_template.py
           scripts/test_sandbox_image_pull_secret.py
           scripts/test_replicated_resolver_label.py

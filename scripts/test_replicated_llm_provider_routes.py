@@ -249,6 +249,7 @@ def _render_routes(overrides: dict[str, str]) -> tuple[str, list[dict]]:
 
 
 MODEL_FIELDS = {
+    "anthropic": "anthropic_models",
     "openai": "openai_models",
     "deepseek": "deepseek_models",
     "mistral": "mistral_models",
@@ -318,7 +319,29 @@ def test_configured_legacy_name_remains_visible_without_duplicate_alias(
     )
 
 
-@pytest.mark.parametrize("provider", MODEL_FIELDS)
+def test_anthropic_defaults_to_sonnet_5_5() -> None:
+    default, routes = render_routes("anthropic")
+    assert default == "litellm_proxy/claude-sonnet-5-5"
+    assert [r["model_name"] for r in routes] == [
+        "claude-sonnet-5-5",
+        "claude-opus-4-7",
+        LEGACY_MODEL,
+    ]
+
+
+def test_empty_anthropic_list_falls_back_to_default_routes() -> None:
+    default, routes = _render_routes(
+        {**PROVIDERS["anthropic"][0], "anthropic_models": " , \r\n "}
+    )
+    assert default == "litellm_proxy/claude-sonnet-5-5"
+    assert [r["model_name"] for r in routes] == [
+        "claude-sonnet-5-5",
+        "claude-opus-4-7",
+        LEGACY_MODEL,
+    ]
+
+
+@pytest.mark.parametrize("provider", [p for p in MODEL_FIELDS if p != "anthropic"])
 def test_empty_model_list_does_not_create_an_alias(provider: str) -> None:
     _, routes = _render_routes(
         {**PROVIDERS[provider][0], MODEL_FIELDS[provider]: " , \r\n "}

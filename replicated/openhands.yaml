@@ -65,10 +65,9 @@ spec:
       # Default model for new users/orgs: the first non-empty line of the
       # "Anthropic Models" KOTS textarea (anthropic is the base provider; the
       # other providers' optionalValues blocks below override this env var).
-      # Falls back to claude-sonnet-4-5-20250929 — today's hardcoded default
-      # and the textarea's prefilled first line — if the textarea resolves
-      # empty (e.g. while another provider is selected).
-      LITELLM_DEFAULT_MODEL: 'litellm_proxy/repl{{ $first := "" }}repl{{ range $raw := splitList "\n" (ConfigOption "anthropic_models" | replace "\r" "\n" | replace "," "\n") }}repl{{ $m := trim $raw }}repl{{ if and $m (not $first) }}repl{{ $first = $m }}repl{{ end }}repl{{ end }}repl{{ $first | default "claude-sonnet-4-5-20250929" }}'
+      # Falls back to claude-sonnet-5-5, the textarea's prefilled first line,
+      # if the textarea resolves empty (e.g. while another provider is selected).
+      LITELLM_DEFAULT_MODEL: 'litellm_proxy/repl{{ $first := "" }}repl{{ range $raw := splitList "\n" (ConfigOption "anthropic_models" | replace "\r" "\n" | replace "," "\n") }}repl{{ $m := trim $raw }}repl{{ if and $m (not $first) }}repl{{ $first = $m }}repl{{ end }}repl{{ end }}repl{{ $first | default "claude-sonnet-5-5" }}'
       REQUIRE_PAYMENT: 0
       ENABLE_BILLING: false
       OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_BILLING: false
@@ -361,12 +360,10 @@ spec:
         # "Anthropic Models" KOTS textarea (trimmed, blanks skipped), emitted
         # as JSON. KOTS recursiveMerge REPLACES arrays, so the provider
         # optionalValues blocks below each carry their own complete
-        # model_list. The textarea is prefilled with claude-sonnet-4-5-20250929
-        # and claude-opus-4-7 — exactly the two routes this list used to
-        # hardcode — so upgraded installs keep serving the same route names
-        # and existing user/org settings (no aliases needed; an admin who
-        # later removes those lines orphans settings still referencing them —
-        # accepted, the app shows an unavailable badge). claude-opus-4-7 is
+        # model_list. The textarea is prefilled with claude-sonnet-5-5 and
+        # claude-opus-4-7. As for the other providers, claude-sonnet-4-5-20250929
+        # stays routable as a hidden alias of the first model unless listed,
+        # so settings that still name it keep working. claude-opus-4-7 is
         # retained in the prefill for backward compatibility with existing
         # OpenHands installations that route openhands/claude-opus-4-7 through
         # the proxy. LiteLLM 1.84.1 is the stable release containing the
@@ -375,7 +372,7 @@ spec:
         # If the textarea resolves empty (e.g. while another provider is
         # selected — this base block renders unconditionally), fall back to
         # those same two routes so the proxy always has a non-empty list.
-        model_list: repl{{ $models := list }}repl{{ $seen := dict }}repl{{ range $raw := splitList "\n" (ConfigOption "anthropic_models" | replace "\r" "\n" | replace "," "\n") }}repl{{ $m := trim $raw }}repl{{ if and $m (not (hasKey $seen $m)) }}repl{{ $seen = set $seen $m true }}repl{{ $models = append $models (dict "model_name" $m "litellm_params" (dict "model" (printf "anthropic/%s" $m) "api_key" "os.environ/ANTHROPIC_API_KEY")) }}repl{{ end }}repl{{ end }}repl{{ if not $models }}repl{{ $models = list (dict "model_name" "claude-sonnet-4-5-20250929" "litellm_params" (dict "model" "anthropic/claude-sonnet-4-5-20250929" "api_key" "os.environ/ANTHROPIC_API_KEY")) (dict "model_name" "claude-opus-4-7" "litellm_params" (dict "model" "anthropic/claude-opus-4-7" "api_key" "os.environ/ANTHROPIC_API_KEY")) }}repl{{ end }}repl{{ $models | mustToJson }}
+        model_list: repl{{ $models := list }}repl{{ $seen := dict }}repl{{ range $raw := splitList "\n" (ConfigOption "anthropic_models" | replace "\r" "\n" | replace "," "\n") }}repl{{ $m := trim $raw }}repl{{ if and $m (not (hasKey $seen $m)) }}repl{{ $seen = set $seen $m true }}repl{{ $models = append $models (dict "model_name" $m "litellm_params" (dict "model" (printf "anthropic/%s" $m) "api_key" "os.environ/ANTHROPIC_API_KEY")) }}repl{{ end }}repl{{ end }}repl{{ if not $models }}repl{{ $models = list (dict "model_name" "claude-sonnet-5-5" "litellm_params" (dict "model" "anthropic/claude-sonnet-5-5" "api_key" "os.environ/ANTHROPIC_API_KEY")) (dict "model_name" "claude-opus-4-7" "litellm_params" (dict "model" "anthropic/claude-opus-4-7" "api_key" "os.environ/ANTHROPIC_API_KEY")) }}repl{{ end }}repl{{ if not (hasKey $seen "claude-sonnet-4-5-20250929") }}repl{{ $models = append $models (dict "model_name" "claude-sonnet-4-5-20250929" "litellm_params" (index (index $models 0) "litellm_params") "model_info" (dict "openhands_hidden" true "openhands_canonical" (index (index $models 0) "model_name"))) }}repl{{ end }}repl{{ $models | mustToJson }}
 
     runtime-api:
       enabled: true
@@ -1298,6 +1295,8 @@ spec:
           appServer:
             loadBalancer:
               enabled: false
+            nginx:
+              proxyUpstreamHost: "127.0.0.1"
             # caBundle wiring: mount the trust-manager Bundle ConfigMap so the
             # Rust app-server trusts an operator-supplied custom/self-signed CA
             # on outbound HTTPS + gRPC. Needs the volume knobs added in the fork.
