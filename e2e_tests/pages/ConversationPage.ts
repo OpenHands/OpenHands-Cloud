@@ -44,6 +44,8 @@ export class ConversationPage extends BasePage {
   // Message elements
   readonly errorBanner: Locator;
 
+  readonly startupError: Locator;
+
   readonly waitingMessage: Locator;
 
   // Status indicators
@@ -63,6 +65,11 @@ export class ConversationPage extends BasePage {
     // frontend).
     this.stopButton = page.getByTestId("stop-button");
     this.errorBanner = page.getByTestId("error-message-banner");
+    // A failed start (e.g. "The system is at capacity") is shown in the chat,
+    // not in the error banner, and the conversation never recovers from it.
+    this.startupError = page
+      .getByTestId("conversation-startup-progress")
+      .getByRole("alert");
     this.waitingMessage = page.locator('[data-testid*="waiting"]').first();
     // Canvas renamed `status-icon` to `chat-status-indicator`; the enterprise
     // conversation view still ships `status-icon`. Match either so tests work
@@ -215,8 +222,8 @@ export class ConversationPage extends BasePage {
    * which removes fixed-interval waits and reacts the instant the message
    * renders. `expectedText` accepts a RegExp so callers can match flexibly
    * (e.g. accent/casing variants of a name) rather than relying on an exact
-   * substring. Races against the error banner so we fail fast on agent errors
-   * instead of waiting out the full timeout.
+   * substring. Races against the error banner and a failed conversation start
+   * so we fail fast on agent errors instead of waiting out the full timeout.
    *
    * @param expectedText - The text (or pattern) to search for in messages
    * @param timeout - Maximum time to wait in milliseconds
@@ -233,8 +240,14 @@ export class ConversationPage extends BasePage {
 
     const outcome = await Promise.race([
       target
+        .or(this.startupError)
+        .first()
         .waitFor({ state: "visible", timeout })
-        .then(() => "match" as const)
+        .then(async () =>
+          (await target.isVisible())
+            ? ("match" as const)
+            : ("startup-error" as const),
+        )
         .catch(() => "timeout" as const),
       new Promise<"error">((resolve) => {
         this.errorBanner
@@ -247,6 +260,13 @@ export class ConversationPage extends BasePage {
     if (outcome === "error") {
       const errorMsg = await this.getErrorMessage();
       throw new Error(`Agent error while waiting for message: ${errorMsg}`);
+    }
+
+    if (outcome === "startup-error") {
+      const startupError = await this.startupError.first().innerText();
+      throw new Error(
+        `Conversation failed to start while waiting for message containing "${expectedText}": ${startupError.trim()}`,
+      );
     }
 
     if (outcome === "timeout") {
