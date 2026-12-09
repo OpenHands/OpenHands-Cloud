@@ -356,6 +356,13 @@ spec:
           # recursiveMerge merges maps, so this stays set for every provider
           # selection.
           store_model_in_db: true
+        # Verbose/JSON logging toggles exposed in the admin console
+        # Troubleshooting section. Both default off; flipping either restarts
+        # LiteLLM via the checksum/config roll below. recursiveMerge merges
+        # maps, so optionalValues that omit litellm_settings keep these.
+        litellm_settings:
+          set_verbose: repl{{ ConfigOptionEquals "litellm_verbose_logging" "1" }}
+          json_logs: repl{{ ConfigOptionEquals "litellm_json_logs" "1" }}
         # One <id> -> anthropic/<id> entry per non-empty line of the
         # "Anthropic Models" KOTS textarea (trimmed, blanks skipped), emitted
         # as JSON. KOTS recursiveMerge REPLACES arrays, so the provider

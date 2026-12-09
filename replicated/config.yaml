@@ -1716,6 +1716,23 @@ spec:
               title: "Info (default)"
             - name: "DEBUG"
               title: "Debug"
+        - name: litellm_verbose_logging
+          title: Enable Verbose LiteLLM Logs
+          help_text: >-
+            Set litellm_settings.set_verbose on the bundled LiteLLM proxy so it
+            logs request and response details (model, tokens, status) to stdout.
+            Off by default because it is noisy and may log request payloads.
+            Changing this restarts LiteLLM. Disable again when you are done.
+          type: bool
+          default: "0"
+        - name: litellm_json_logs
+          title: Emit LiteLLM Logs as JSON
+          help_text: >-
+            Set litellm_settings.json_logs on the bundled LiteLLM proxy so its
+            log lines are structured JSON instead of plain text. Useful with log
+            aggregators. Changing this restarts LiteLLM.
+          type: bool
+          default: "0"
 
     - name: upgrade_checks
       title: Upgrade Checks
