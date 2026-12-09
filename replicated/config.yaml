@@ -449,7 +449,7 @@ spec:
           title: Anthropic Models
           help_text: Anthropic model IDs served through the bundled LiteLLM proxy, one per line (e.g., claude-haiku-4-5).
           type: textarea
-          value: "claude-sonnet-4-5-20250929\nclaude-opus-4-7"
+          value: "claude-sonnet-5-5\nclaude-opus-4-7"
           when: 'repl{{ ConfigOptionEquals "llm_provider" "anthropic" }}'
           required: true
         - name: openai_api_key
