@@ -12,7 +12,7 @@ import {
   deleteAutomation,
   dispatchAutomation,
   isAutomationServiceReachable,
-  waitForRunTerminal,
+  waitForRunCompleted,
   type AutomationResponse,
 } from "../utils/automations";
 import { Cleanup } from "../utils/cleanup";
@@ -46,12 +46,11 @@ import {
  *
  *  2. **Cron-preset lifecycle** — the automation created by the owner is
  *     dispatched immediately (bypassing cron) and polled until its most
- *     recent run reaches a terminal status (``COMPLETED`` or ``FAILED``).
- *     ``FAILED`` is accepted here because whether the sandbox agent
- *     successfully executes the trivial prompt depends on cluster-level
- *     LLM configuration that this suite does not own; the value of the
- *     assertion is proving that dispatch → sandbox spawn → callback →
- *     status persistence all wired up.
+ *     recent run ends. Only ``COMPLETED`` passes: ``FAILED``, any other
+ *     terminal status and a run that never finishes fail the test with the
+ *     run's ``error_detail`` and the lifecycle observed. This is the only
+ *     spec that runs the prompt preset through the real agent, so it needs
+ *     a working LLM on the target, as the conversation specs do.
  *
  *  3. **Service account lifecycle** — the owner creates a service account in
  *     org A, finds it in the list, and deletes it. Skips when
@@ -169,12 +168,14 @@ test.describe.serial("automations", () => {
         {
           name: `e2e ${role} automation ${timestamp}`,
           // A benign prompt: no repo cloning, no external side effects. The
-          // regression this asserts on is the authorization check on the
-          // POST — whether the agent later produces meaningful output is
-          // out of scope for this test.
+          // regression this test asserts on is the authorization check on
+          // the POST. The dispatch test below runs the owner's automation
+          // and requires it to end COMPLETED, so the prompt must not forbid
+          // tools: the prompt preset only lets a run end once the agent
+          // calls its finish tool.
           prompt:
             "Print the word ready and exit. Do not modify any files, " +
-            "do not call any tools, do not clone any repositories.",
+            "do not clone any repositories.",
           // A far-future cron so the automation is quiescent between the
           // moment it is created and the moment the cleanup ``afterAll``
           // deletes it. 3 AM on the 29th of February — the automation is
@@ -207,7 +208,7 @@ test.describe.serial("automations", () => {
   // Playwright reflects the first arg to detect fixture use and requires an
   // object destructuring pattern even when no fixture is needed.
   // eslint-disable-next-line no-empty-pattern
-  test("dispatch reaches a terminal run status", async ({}, testInfo) => {
+  test("dispatch runs the prompt automation to COMPLETED", async ({}, testInfo) => {
     test.skip(runUser(testInfo) !== "new-user", "new-user role only");
     const { owner } = fixtures;
     test.skip(
@@ -231,24 +232,16 @@ test.describe.serial("automations", () => {
       ownerFixture.automation.id,
     );
 
-    const run = await waitForRunTerminal(
+    // Only COMPLETED passes. FAILED, any other terminal status and a run
+    // that never finishes throw, naming the run's error_detail and the
+    // lifecycle observed while polling.
+    const run = await waitForRunCompleted(
       baseUrl,
       ownerFixture.provisioned.api_key,
       ownerFixture.automation.id,
       RUN_TERMINAL_TIMEOUT_MS,
     );
-
-    // Accept either terminal status: the goal is to prove the plumbing
-    // (dispatch -> queue -> sandbox -> callback -> status persistence),
-    // not to assert on the agent's own success. When the run fails, log
-    // the error_detail so the report is useful.
-    if (run.status === "FAILED") {
-      console.warn(
-        `Automation run ${run.id} FAILED (plumbing worked): ` +
-          `${run.error_detail ?? "no error_detail"}`,
-      );
-    }
-    expect(["COMPLETED", "FAILED"]).toContain(run.status);
+    expect(run.status).toBe("COMPLETED");
   });
 
   // Test 3: service account lifecycle in the owner's org from test 1a. The
