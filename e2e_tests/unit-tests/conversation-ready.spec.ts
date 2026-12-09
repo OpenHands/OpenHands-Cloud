@@ -108,3 +108,53 @@ test.describe("opening an existing conversation", () => {
     expect(await page.getByTestId("conversation-status-check").count()).toBe(1);
   });
 });
+
+test.describe("waiting for an agent message", () => {
+  const startupError =
+    '<div data-testid="conversation-startup-progress"><span role="status">Error</span>' +
+    '<p role="alert">The system is at capacity right now.</p></div>';
+
+  test("a matching message is returned", async ({ page }) => {
+    await showConversation(
+      page,
+      '<div data-testid="agent-message">digest abc123</div>',
+    );
+
+    expect(
+      await new ConversationPage(page).waitForMessageContaining(
+        "abc123",
+        5_000,
+      ),
+    ).toContain("abc123");
+  });
+
+  test("a failed conversation start fails the wait at once with its error", async ({
+    page,
+  }) => {
+    await showConversation(page, startupError);
+    const started = Date.now();
+
+    await expect(
+      new ConversationPage(page).waitForMessageContaining("abc123", 30_000),
+    ).rejects.toThrow(/failed to start .*: The system is at capacity/);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
+  test("a failed start that shows up later still fails the wait", async ({
+    page,
+  }) => {
+    await showConversation(page, "");
+    await page.evaluate(
+      (html) =>
+        setTimeout(
+          () => document.body.insertAdjacentHTML("beforeend", html),
+          6_000,
+        ),
+      startupError,
+    );
+
+    await expect(
+      new ConversationPage(page).waitForMessageContaining("abc123", 30_000),
+    ).rejects.toThrow(/failed to start/);
+  });
+});
