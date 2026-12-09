@@ -1295,6 +1295,8 @@ spec:
           appServer:
             loadBalancer:
               enabled: false
+            nginx:
+              proxyUpstreamHost: "127.0.0.1"
             # caBundle wiring: mount the trust-manager Bundle ConfigMap so the
             # Rust app-server trusts an operator-supplied custom/self-signed CA
             # on outbound HTTPS + gRPC. Needs the volume knobs added in the fork.
