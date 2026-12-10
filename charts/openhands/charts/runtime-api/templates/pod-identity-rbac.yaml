@@ -1,0 +1,47 @@
+{{- /*
+Optional, default-off namespaced ReplicaSet read access for pod identity, for
+releases that keep serviceAccount.createRBAC=false and reuse an existing Runtime
+API service account. Grants only get on apps/replicasets in the sandbox
+namespace (the runtime calls read_namespaced_replica_set; no list/watch) to
+serviceAccount.name in the release namespace. It does not enable the runtime
+ClusterRole and grants nothing to the GitLab relay or to sandboxes.
+*/ -}}
+{{- if and .Values.podIdentity.enabled .Values.runtimeInSameCluster .Values.podIdentity.createNamespacedReplicaSetRBAC (not .Values.serviceAccount.createRBAC) }}
+{{- $ns := include "runtime-api.podIdentity.sandboxNamespace" . }}
+{{- if not $ns }}
+{{- fail "podIdentity.createNamespacedReplicaSetRBAC=true needs a sandbox namespace known at render time, but env.K8S_NAMESPACE is empty or not a literal string (for example valueFrom). Set env.K8S_NAMESPACE or sandbox_namespace to the literal sandbox namespace, or set podIdentity.createNamespacedReplicaSetRBAC=false and grant get on apps/replicasets in that namespace yourself." }}
+{{- end }}
+{{- if or (gt (len $ns) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns)) }}
+{{- fail (printf "podIdentity.createNamespacedReplicaSetRBAC=true: sandbox namespace %q is not a valid Kubernetes namespace name." $ns) }}
+{{- end }}
+{{- if not .Values.serviceAccount.name }}
+{{- fail "podIdentity.createNamespacedReplicaSetRBAC=true with serviceAccount.createRBAC=false requires serviceAccount.name: the existing Runtime API service account in the release namespace." }}
+{{- end }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "runtime-api.fullname" . }}-pod-identity
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "runtime-api.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "runtime-api.fullname" . }}-pod-identity
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "runtime-api.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "runtime-api.fullname" . }}-pod-identity
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.serviceAccount.name }}
+    namespace: {{ .Release.Namespace | quote }}
+{{- end }}

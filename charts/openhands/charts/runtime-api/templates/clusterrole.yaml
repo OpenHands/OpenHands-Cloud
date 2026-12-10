@@ -23,6 +23,13 @@ rules:
     resources: ["pods/exec"]
     verbs: ["get", "create"]
   {{- end }}
+  {{- if .Values.podIdentity.enabled }}
+  # Pod identity (openhands.pod-identity/v1) reads one ReplicaSet by name
+  # (read_namespaced_replica_set): get only, no list/watch.
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get"]
+  {{- end }}
   - apiGroups: ["networking.k8s.io"]
     resources: ["ingresses"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]

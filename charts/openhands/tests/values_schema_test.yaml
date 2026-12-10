@@ -156,6 +156,23 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "sandboxNetworkPolicy/dns/to.*want array"
+  - it: rejects a plain-HTTP global.gitlabRelay.baseUrl
+    set:
+      global.gitlabRelay.baseUrl: http://openhands-gitlab-relay.openhands.svc.cluster.local/api/git-relay/gitlab
+    asserts:
+      - failedTemplate:
+          errorPattern: "gitlabRelay/baseUrl"
+  - it: rejects a global.gitlabRelay.enforcedOrgIds entry that is not a UUID or "*"
+    set:
+      global.gitlabRelay.enforcedOrgIds: [org-a]
+    asserts:
+      - failedTemplate:
+          errorPattern: "gitlabRelay/enforcedOrgIds/0"
+  - it: accepts a UUID or "*" in global.gitlabRelay.enforcedOrgIds
+    set:
+      global.gitlabRelay.enforcedOrgIds: ["*", 0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c]
+    asserts:
+      - notFailedTemplate: {}
   - it: rejects a secretProxy.sandbox.egressGroup the Runtime API would refuse
     set:
       secretProxy.sandbox.egressGroup: Secret_Proxy

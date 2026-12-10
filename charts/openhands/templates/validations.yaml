@@ -27,6 +27,8 @@ are never rendered, so a server-less release must not trip them.
 {{- fail "orgDefaults.condenser.overwriteExisting requires orgDefaults.condenser.applyToExisting=true because overwrite mode only runs while reconciling existing organizations." -}}
 {{- end -}}
 
+{{- include "openhands.gitlabRelay.validate" . -}}
+
 {{/*
 Data-loss guard for the bundled MinIO. Its chart runs the bucket job on
 post-install AND post-upgrade, and purge: true makes that job delete the bucket

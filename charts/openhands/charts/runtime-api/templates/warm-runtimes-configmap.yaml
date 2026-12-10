@@ -93,7 +93,10 @@ data:
           "fuse_s3_mount": {{ . }},
           {{- end }}
           "command": {{ $config.command | toJson }},
-          "environment": {{ mergeOverwrite (deepCopy ($config.environment | default dict)) (deepCopy $globalAgentEnv) | toJson }}
+          {{- $environment := mergeOverwrite (deepCopy ($config.environment | default dict)) (deepCopy $globalAgentEnv) }}
+          {{- /* Same NO_PROXY addition the app applies to OH_AGENT_SERVER_ENV. */}}
+          {{- $environment = mergeOverwrite $environment (include "runtime-api.gitlabRelay.sandboxNoProxyEnv" (dict "env" $environment "global" $.Values.global) | fromJson) }}
+          "environment": {{ $environment | toJson }}
           {{- with $config.resources }},
           "resources": {{ . | toJson }}
           {{- end }}

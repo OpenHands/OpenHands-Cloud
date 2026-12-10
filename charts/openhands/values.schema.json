@@ -257,6 +257,33 @@
         "enabled": { "type": "boolean" }
       }
     },
+    "global": {
+      "type": "object",
+      "properties": {
+        "gitlabRelay": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "baseUrl": { "type": "string", "pattern": "^$|^https://[^\\s]+$" },
+            "tls": {
+              "type": "object",
+              "properties": { "existingSecret": { "type": "string" } }
+            },
+            "enforcedOrgIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(\\*|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+              }
+            },
+            "replicas": { "type": "integer", "minimum": 1 },
+            "resources": { "type": "object" },
+            "sandboxPodSelector": { "type": "object" },
+            "inheritedEnv": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          }
+        }
+      }
+    },
     "laminar": {
       "type": "object",
       "properties": {
