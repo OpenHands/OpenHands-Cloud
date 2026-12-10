@@ -173,3 +173,14 @@ tests:
       global.gitlabRelay.enforcedOrgIds: ["*", 0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c]
     asserts:
       - notFailedTemplate: {}
+  - it: rejects a secretProxy.sandbox.egressGroup the Runtime API would refuse
+    set:
+      secretProxy.sandbox.egressGroup: Secret_Proxy
+    asserts:
+      - failedTemplate:
+          errorPattern: "secretProxy/sandbox/egressGroup"
+  - it: accepts a valid secretProxy.sandbox.egressGroup
+    set:
+      secretProxy.sandbox.egressGroup: secret-proxy
+    asserts:
+      - notFailedTemplate: {}
