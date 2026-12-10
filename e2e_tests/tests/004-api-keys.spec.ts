@@ -71,6 +71,7 @@ test.describe("api keys", () => {
 
     const nameInput = page.getByTestId("api-key-name-input");
     await nameInput.fill(API_KEY_NAME);
+    await page.getByRole("radio", { name: /^read only/i }).check();
 
     const createButton = page.getByRole("button", { name: /^create$/i });
     await createButton.click();
