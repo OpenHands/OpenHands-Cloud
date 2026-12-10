@@ -399,6 +399,25 @@
       name: {{ .Values.resend.auth.existingSecret }}
       key: resend-api-key
 {{- end }}
+{{- /*
+  Secret Proxy (beta): only when the managed Iron Proxy is installed
+  (templates/secret-proxy.yaml, which also checks the required values). The
+  token comes from the same existing Secret Iron Proxy uses. The required
+  egress group matches the label the proxy's NetworkPolicy admits. Each key
+  can be overridden through .Values.env, like every other default.
+*/}}
+{{- $secretProxy := .Values.secretProxy | default dict }}
+{{- if $secretProxy.enabled }}
+- name: SECRET_PROXY_ENABLED
+  value: "true"
+- name: SECRET_PROXY_CONTROL_TOKEN
+  valueFrom:
+    secretKeyRef:
+      name: {{ ($secretProxy.controlToken | default dict).existingSecret }}
+      key: {{ ($secretProxy.controlToken | default dict).key | default "control-token" }}
+- name: SECRET_PROXY_REQUIRED_EGRESS_GROUP
+  value: {{ ($secretProxy.sandbox | default dict).egressGroup | quote }}
+{{- end }}
 {{- if .Values.smtp.enabled }}
 - name: SMTP_HOST
   value: {{ .Values.smtp.host | quote }}
