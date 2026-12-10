@@ -1,0 +1,183 @@
+suite: jwt rotation secret references
+templates:
+  - deployment.yaml
+  - integration-events-deployment.yaml
+  - mcp-events-deployment.yaml
+  - app-conversation-start-task-clean-cronjob.yaml
+  - budget-maintenance-cronjob.yaml
+  - maintenance-tasks-cronjob.yaml
+  - litellm-config-script.yaml
+  - keycloak-config-script.yaml
+  - keycloak-realm-template.yaml
+tests:
+  - it: references both optional keys in every JWT secret consumer
+    set:
+      enabled: true
+      sessions.existingSecret: custom-session-secret
+      appConversationStartTaskClean.enabled: true
+      budgetMaintenance.enabled: true
+      maintenanceTasks.enabled: true
+      databaseMigrations.migrate: true
+      keycloak.provisionRealm: true
+    asserts:
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: &primary
+            name: JWT_SECRET
+            valueFrom:
+              secretKeyRef:
+                name: custom-session-secret
+                key: jwt-secret
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: &fallbacks
+            name: JWT_SECRET_FALLBACKS
+            valueFrom:
+              secretKeyRef:
+                name: custom-session-secret
+                key: jwt-secret-fallbacks
+                optional: true
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: &recovery
+            name: JWT_SECRET_RECOVERY_KEYS
+            valueFrom:
+              secretKeyRef:
+                name: custom-session-secret
+                key: jwt-secret-recovery-keys
+                optional: true
+      - template: integration-events-deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: *primary
+      - template: integration-events-deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: *fallbacks
+      - template: integration-events-deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: *recovery
+      - template: mcp-events-deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: *primary
+      - template: mcp-events-deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: *fallbacks
+      - template: mcp-events-deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: *recovery
+      - template: app-conversation-start-task-clean-cronjob.yaml
+        contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: *primary
+      - template: app-conversation-start-task-clean-cronjob.yaml
+        contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: *fallbacks
+      - template: app-conversation-start-task-clean-cronjob.yaml
+        contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: *recovery
+      - template: budget-maintenance-cronjob.yaml
+        contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: *primary
+      - template: budget-maintenance-cronjob.yaml
+        contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: *fallbacks
+      - template: budget-maintenance-cronjob.yaml
+        contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: *recovery
+      - template: maintenance-tasks-cronjob.yaml
+        contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: *primary
+      - template: maintenance-tasks-cronjob.yaml
+        contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: *fallbacks
+      - template: maintenance-tasks-cronjob.yaml
+        contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: *recovery
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="migrate-db")].env
+          content: *primary
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="migrate-db")].env
+          content: *fallbacks
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="migrate-db")].env
+          content: *recovery
+      - template: integration-events-deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="migrate-db")].env
+          content: *primary
+      - template: integration-events-deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="migrate-db")].env
+          content: *fallbacks
+      - template: integration-events-deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="migrate-db")].env
+          content: *recovery
+      - template: mcp-events-deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="migrate-db")].env
+          content: *primary
+      - template: mcp-events-deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="migrate-db")].env
+          content: *fallbacks
+      - template: mcp-events-deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="migrate-db")].env
+          content: *recovery
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="keycloak-config")].env
+          content: *primary
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="keycloak-config")].env
+          content: *fallbacks
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="keycloak-config")].env
+          content: *recovery
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="litellm-config")].env
+          content: *primary
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="litellm-config")].env
+          content: *fallbacks
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.initContainers[?(@.name=="litellm-config")].env
+          content: *recovery
+
+  - it: omits rotation key references without a session Secret
+    set:
+      enabled: true
+      sessions.existingSecret: ""
+    asserts:
+      - template: deployment.yaml
+        notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="JWT_SECRET_FALLBACKS")]
+      - template: deployment.yaml
+        notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="JWT_SECRET_RECOVERY_KEYS")]
