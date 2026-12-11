@@ -793,9 +793,9 @@ litellm-helm:
   #
   # 1.103.6 includes the zero-cost model budget fix and startup model-catalog retries.
   #
-  # 1.103.11 is the 1.103.x patch release with dependency security fixes.
+  # 1.110.4 supports Anthropic workload identity federation.
   image:
-    tag: "1.103.11@sha256:d470275121298ea33749ba09b3d83666edbbd1c582e348d5bb5314734070aab0"
+    tag: "1.110.4@sha256:d8cd8c5b8bde7e3959b22f5adbd5492d5a12be143173ebb1c7a4f30d07028005"
   masterkeySecretName: lite-llm-api-key
   masterkeySecretKey: lite-llm-api-key
   environmentSecrets: [litellm-env-secrets]
