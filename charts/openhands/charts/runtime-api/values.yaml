@@ -2,7 +2,7 @@ image:
   repository: ghcr.io/openhands/runtime-api
   # You must use a stable, semver tag. Do not use sha-based tags.
   # If you are hotfixing, you MUST create a patch release and use the semver tag.
-  tag: 0.20.0
+  tag: 0.21.0
   pullPolicy: Always
 
 nameOverride: ""
@@ -393,6 +393,24 @@ fuseMount:
     accessKeyId: ""
     secretAccessKey: ""
 
+# Pod identity (openhands.pod-identity/v1), required by the openhands chart's
+# GitLab relay. Requires a runtime-api image that ships the feature. Enabling it
+# sets POD_IDENTITY_ENABLED and adds get on apps/replicasets (no list/watch:
+# the runtime reads one ReplicaSet by name) to this chart's ClusterRole when
+# serviceAccount.createRBAC and runtimeInSameCluster are true.
+# With serviceAccount.createRBAC=false, the existing service account
+# (serviceAccount.name, in the release namespace) needs get on apps/replicasets
+# in the sandbox namespace, alongside the Pod/Deployment get it already needs.
+# Grant that yourself, or set createNamespacedReplicaSetRBAC=true to have the
+# chart render a get-only Role and RoleBinding in the sandbox namespace
+# (env.K8S_NAMESPACE, else sandbox_namespace, else the release namespace; must
+# be a literal). That option needs enabled=true and runtimeInSameCluster=true,
+# does nothing when createRBAC=true, and never enables the runtime ClusterRole.
+podIdentity:
+  # Optional, default false. See above.
+  createNamespacedReplicaSetRBAC: false
+  enabled: false
+
 # Database cleanup CronJob configuration
 dbCleanup:
   enabled: true
@@ -443,7 +461,7 @@ global:
   # global wins; this default only applies when rendering the subchart alone.
   agentServerImage:
     repository: ghcr.io/openhands/agent-server
-    tag: 1.66.0-python
+    tag: 1.68.0-python
   # Fusey-enabled variant of the agent-server image, used by the derived fuse
   # warm pool (runtime-api warmRuntimes.fuse). Its tag is not pinned separately:
   # it is <agentServerImage.tag>-fusey<version>, so it cannot drift from the
@@ -462,6 +480,12 @@ global:
   # proxy vars, CA paths). Mirrored into each warm-runtime entry's env so
   # runtime-api's exact-env matching can claim warm pods.
   agentServerEnv: {}
+  # Set by the openhands umbrella chart (see global.gitlabRelay there). This
+  # chart only reads enabled and baseUrl, to add the relay hostname to the
+  # warm-runtime NO_PROXY exactly as the app does for each runtime request.
+  gitlabRelay:
+    enabled: false
+    baseUrl: ""
   scheduling:
     # Affinity applied to this chart's pods when `affinity` above is empty. The
     # openhands umbrella sets this once for every chart it owns; this default

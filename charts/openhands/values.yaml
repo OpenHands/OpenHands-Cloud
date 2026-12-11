@@ -12,7 +12,7 @@ image:
   repository: ghcr.io/openhands/enterprise-server
   # You must use a stable, semver tag. Do not use sha-based tags.
   # If you are hotfixing, you MUST create a patch release and use the semver tag.
-  tag: sha-3b8057d
+  tag: sha-22f68b7
 
 # OpenHands Enterprise license from Customer Center. Set a license key, or an
 # offline license file if this install can't reach Customer Center. An upcoming
@@ -110,6 +110,11 @@ deployment:
       cpu: 100m
     limits:
       memory: 3Gi
+  # Seconds; Kubernetes' 1s default restarts pods on brief event-loop stalls.
+  livenessProbe:
+    timeoutSeconds: 5
+  readinessProbe:
+    timeoutSeconds: 5
 
 # Affinity for the pods this chart owns directly (the app, integrations and MCP
 # Deployments, and the maintenance CronJobs). Overrides
@@ -1245,6 +1250,115 @@ sandboxNetworkPolicy:
   #     - protocol: TCP
   #       port: 443
 
+# Secret Proxy (beta). Off by default. When enabled, the chart deploys a
+# managed Iron Proxy 0.61.0 (a ClusterIP Deployment) that syncs its policy from
+# the OpenHands app, and a NetworkPolicy that admits only the sandbox pods of
+# one named Sandbox Spec. It also sets SECRET_PROXY_ENABLED,
+# SECRET_PROXY_CONTROL_TOKEN and SECRET_PROXY_REQUIRED_EGRESS_GROUP on the app.
+# The chart does not inject proxy or CA env into any sandbox. Add HTTPS_PROXY,
+# NO_PROXY and the CA to the one Sandbox Spec that should use the proxy.
+# See "Secret Proxy (beta)" in the README for that example, the version
+# requirements and the checks to run before use.
+secretProxy:
+  enabled: false
+  # Existing Secret with the control token. Both the app
+  # (SECRET_PROXY_CONTROL_TOKEN) and the Iron Proxy pod (IRON_PROXY_TOKEN,
+  # which turns on managed mode) read it. The chart never creates it, and the
+  # sandboxes never get it.
+  controlToken:
+    existingSecret: ""
+    key: control-token
+  ironProxy:
+    image:
+      # Required when secretProxy.enabled. Set the registry path you mirror
+      # the Iron Proxy image to.
+      repository: ""
+      # The env contract below was checked against the v0.61.0 tag. Recheck
+      # it before you change the tag.
+      tag: "0.61.0"
+      pullPolicy: IfNotPresent
+    imagePullSecrets: []
+    replicas: 1
+    # Required. Control-plane base URL (IRON_CONTROL_PLANE_URL). Iron Proxy
+    # adds /api/v1/proxy/sync itself, so the base ends in /api/secret-proxy
+    # and syncs from the app's /api/secret-proxy/api/v1/proxy/sync.
+    # Example: http://openhands-service.<release-namespace>.svc.cluster.local:3000/api/secret-proxy
+    controlPlaneUrl: ""
+    # Optional IRON_CONTROL_PLANE_POLL_INTERVAL. Empty uses Iron Proxy's
+    # default.
+    pollInterval: ""
+    # Existing Secret with a dedicated Iron Proxy CA. Use a CA trusted only
+    # by its sandboxes.
+    # It is mounted read-only into the Iron Proxy pod only, as ca.crt and
+    # ca.key under mountPath, and passed as IRON_TLS_CA_CERT and
+    # IRON_TLS_CA_KEY. Sandboxes get the public certificate only (see the
+    # README).
+    ca:
+      existingSecret: ""
+      certKey: tls.crt
+      keyKey: tls.key
+      mountPath: /etc/iron-proxy/ca
+    # Listeners. Both are on the sandbox-facing Service, and nothing else is.
+    # Use distinct ports from 1024 through 65535, excluding the metrics port 9090.
+    # tunnelPort: explicit HTTP CONNECT (IRON_PROXY_TUNNEL_LISTEN). Point the
+    #   Sandbox Spec's HTTPS_PROXY at this port.
+    # httpPort: HTTP (IRON_PROXY_HTTP_LISTEN).
+    # The chart turns the unused DNS server off and binds the unused
+    # transparent HTTPS listener to 127.0.0.1:8444 (8445 or 8446 if a listener
+    # above uses that port), so no privileged port is needed.
+    tunnelPort: 8443
+    httpPort: 8080
+    # Extra container args. Iron Proxy 0.61.0 reads its settings from env, so
+    # this is normally empty.
+    args: []
+    # Extra env for the Iron Proxy container, such as IRON_LOG_LEVEL. A key
+    # here replaces a chart default with the same name. Keys the chart wires
+    # itself (token, control-plane URL, listeners, DNS, CA paths and the
+    # upstream deny list) fail the render. Set the typed value instead.
+    # When sandboxNetworkPolicy.enabled, the chart sets
+    # IRON_PROXY_UPSTREAM_DENY_CIDRS from its blockedCIDRs (or the whole
+    # family, when internet.enabled or ipv6.enabled is false) plus Iron
+    # Proxy's metadata and loopback defaults. The proxy then can't reach what
+    # sandboxes are blocked from.
+    env: {}
+    # These probes only show that the CONNECT listener accepts connections.
+    # They do not show a fresh managed sync. Check sync separately (see the
+    # README).
+    readinessProbe:
+      tcpSocket:
+        port: tunnel
+      periodSeconds: 10
+    livenessProbe:
+      tcpSocket:
+        port: tunnel
+      initialDelaySeconds: 10
+      periodSeconds: 20
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  networkPolicy:
+    # Ingress policy on the Iron Proxy pods. It admits the sandbox pods
+    # described under secretProxy.sandbox, on the two listener ports only.
+    # Disable only if the cluster enforces an equivalent ingress policy.
+    enabled: true
+  sandbox:
+    # Required when secretProxy.enabled. Lowercase letters, digits and '-',
+    # 1-63 characters, starting and ending alphanumeric (the Runtime API's
+    # group name rule). The value of the
+    # sandbox.openhands.dev/egress-group pod label that the Runtime API puts
+    # on the pods of the Sandbox Spec that uses the proxy. The app gets the
+    # same value as SECRET_PROXY_REQUIRED_EGRESS_GROUP. Only those pods, in
+    # the sandbox namespace, can reach the proxy. When
+    # sandboxNetworkPolicy.enabled, the chart also adds an egress rule that
+    # lets those pods reach it.
+    egressGroup: ""
+
 runtime-api:
   enabled: true
   replicaCount: 1
@@ -1714,7 +1828,7 @@ global:
   # either of those for per-use exceptions; set it here to move them together.
   agentServerImage:
     repository: ghcr.io/openhands/agent-server
-    tag: 1.66.0-python
+    tag: 1.68.0-python
   # Fusey-enabled variant of the agent-server image, used by the derived fuse
   # warm pool (runtime-api warmRuntimes.fuse). Its tag is not pinned separately:
   # it is <agentServerImage.tag>-fusey<version>, so it cannot drift from the
@@ -1735,6 +1849,106 @@ global:
   # runtime-api claims warm pods by exact env match, so a key present here but
   # absent from the warm env would make the pool unclaimable.
   agentServerEnv: {}
+  # GitLab HTTPS relay (off by default). Sandboxes send their GitLab git
+  # traffic to a dedicated in-cluster HTTPS listener, which identifies each
+  # sandbox by its pod IP and forwards to GitLab with the user's credentials,
+  # so no GitLab token enters the sandbox. With enabled=false nothing below is
+  # rendered and every pod keeps its current env.
+  #
+  # Requires an Enterprise image and a runtime-api image that ship the relay
+  # and pod identity: set image.tag and runtime-api.image.tag to those
+  # releases explicitly. Also requires gitlab.enabled, runtime-api in this
+  # cluster with runtime-api.podIdentity.enabled, and a CA the sandbox trusts
+  # for the listener certificate (see examples/gitlab-relay.yaml).
+  #
+  # Kept under global because runtime-api reads enabled and baseUrl to add the
+  # relay hostname to the warm-runtime NO_PROXY, matching the app.
+  gitlabRelay:
+    enabled: false
+    # URL sandboxes use to reach the relay. Must be
+    # https://openhands-gitlab-relay.<release namespace>.svc[.<cluster domain>]:443/api/git-relay/gitlab
+    # (the port may be omitted), the in-cluster name and port of the relay
+    # Service. Sandboxes bypass a configured forward proxy for exactly this
+    # hostname. The app and the relay both receive it as GITLAB_RELAY_BASE_URL.
+    baseUrl: ""
+    # Absolute path, inside each sandbox, of the CA bundle file git uses to
+    # verify the relay certificate, for example
+    # /etc/openhands/ca-bundle/ca-bundle.crt. Git applies it to the relay
+    # repository URL only (http.<relay URL>.sslCAInfo); other remotes keep their
+    # default trust. The file comes from the CA ConfigMap runtime-api mounts
+    # into sandboxes (runtime-api.env.ADDITIONAL_CONFIGMAPS), which must exist
+    # in the sandbox namespace. Passed to the app as GITLAB_RELAY_SANDBOX_CA_FILE.
+    sandboxCAFile: ""
+    tls:
+      # Existing kubernetes.io/tls Secret (tls.crt, tls.key) in the release
+      # namespace. Its certificate must cover the baseUrl hostname. The key is
+      # mounted read-only into the relay pods only. The relay loads it at
+      # start, so restart the relay Deployment after rotating it.
+      existingSecret: ""
+    # Organization IDs for which the relay is enforced, passed to the app as
+    # a comma-separated GITLAB_RELAY_ENFORCED_ORG_IDS. Each entry must be an
+    # organization UUID in canonical 8-4-4-4-12 hex form (either letter case),
+    # for example 0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c, or exactly "*" to
+    # enforce the relay for every organization. Rendering fails on any other
+    # entry, because the app treats an unparsable entry as "*". Empty sets
+    # nothing. Set this list here, not env.GITLAB_RELAY_ENFORCED_ORG_IDS,
+    # which rendering rejects while the relay is enabled.
+    enforcedOrgIds: []
+    replicas: 2
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+    # Sandbox pods allowed to connect, in the sandbox namespace (runtime-api's
+    # K8S_NAMESPACE). Must not be empty: the sandbox namespace is the release
+    # namespace by default, so an empty selector would admit the control plane.
+    sandboxPodSelector:
+      matchExpressions:
+        - key: runtime_id
+          operator: Exists
+    # Names of the app's env vars the relay inherits; every other app variable
+    # (admin passwords, LLM, billing and other integration keys) stays off the
+    # relay pods. Always passed regardless of this list: GITLAB_RELAY_* and the
+    # runtime-api connection used for pod identity (SANDBOX_REMOTE_RUNTIME_API_URL,
+    # and SANDBOX_API_KEY from the sandbox-api-key Secret, which never enters
+    # sandbox env). A name the app does not set is ignored. A list override
+    # replaces this whole list. The listener settings (GITLAB_RELAY_LISTEN_HOST,
+    # GITLAB_RELAY_LISTEN_PORT, GITLAB_RELAY_TLS_CERT_FILE,
+    # GITLAB_RELAY_TLS_KEY_FILE) are rendered by the chart from its port and
+    # tls.existingSecret mount; rendering fails if env sets any of them.
+    inheritedEnv:
+      - DB_HOST
+      - DB_PORT
+      - DB_USER
+      - DB_NAME
+      - DB_PASS
+      - DB_SSL_MODE
+      - PGSSLMODE
+      - JWT_SECRET
+      - OPENHANDS_CONFIG_CLS
+      - OPENHANDS_GITLAB_SERVICE_CLS
+      - OH_APP_MODE
+      - OH_DEPLOYMENT_MODE
+      - OPENHANDS_ENTERPRISE_RELEASE
+      - LOG_JSON
+      - LOG_JSON_LEVEL_KEY
+      - GITLAB_HOST
+      - GITLAB_APP_CLIENT_ID
+      - GITLAB_APP_CLIENT_SECRET
+      - KEYCLOAK_SERVER_URL
+      - KEYCLOAK_REALM_NAME
+      - KEYCLOAK_CLIENT_ID
+      - KEYCLOAK_CLIENT_SECRET
+      # The relay reaches GitLab through the operator's forward proxy, if any.
+      - HTTP_PROXY
+      - HTTPS_PROXY
+      - NO_PROXY
+      - http_proxy
+      - https_proxy
+      - no_proxy
+      - SSL_VERIFY
   scheduling:
     # Affinity applied to every pod this chart and its OpenHands subcharts own
     # (Deployments, Jobs and CronJobs alike). Node-level DaemonSets are exempt
@@ -1773,6 +1987,9 @@ global:
 caBundle:
   enabled: false
   name: openhands-ca-bundle
+  # Create the trust-manager Bundle that writes the named ConfigMap. Set to
+  # false to mount an existing CA ConfigMap from the release namespace.
+  createTrustManagerBundle: true
   key: ca-bundle.crt
   mountPath: /etc/openhands/ca-bundle
   includeDefaultCAs: true

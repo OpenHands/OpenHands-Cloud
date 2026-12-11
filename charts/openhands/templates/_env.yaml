@@ -194,6 +194,18 @@
     secretKeyRef:
       name: {{ .Values.sessions.existingSecret }}
       key: jwt-secret
+- name: JWT_SECRET_FALLBACKS
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.sessions.existingSecret }}
+      key: jwt-secret-fallbacks
+      optional: true
+- name: JWT_SECRET_RECOVERY_KEYS
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.sessions.existingSecret }}
+      key: jwt-secret-recovery-keys
+      optional: true
 {{- end }}
 {{- if .Values.allowedUsers }}
 - name: GITHUB_USER_LIST_FILE
@@ -287,6 +299,25 @@
       key: client-secret
 - name: GITLAB_HOST
   value: {{ .Values.gitlab.host | default "gitlab.com" | quote }}
+{{- end }}
+{{- $gitlabRelay := include "openhands.gitlabRelay.values" . | fromYaml }}
+{{- if $gitlabRelay.enabled }}
+{{- /* Launch side: the app points sandbox GitLab git traffic at the relay's
+       direct TLS listener (gitlab-relay-deployment.yaml). */}}
+- name: GITLAB_RELAY_ENABLED
+  value: "true"
+- name: GITLAB_RELAY_BASE_URL
+  value: {{ $gitlabRelay.baseUrl | quote }}
+- name: GITLAB_RELAY_DIRECT_LISTENER
+  value: "true"
+{{- with $gitlabRelay.sandboxCAFile }}
+- name: GITLAB_RELAY_SANDBOX_CA_FILE
+  value: {{ . | quote }}
+{{- end }}
+{{- with $gitlabRelay.enforcedOrgIds }}
+- name: GITLAB_RELAY_ENFORCED_ORG_IDS
+  value: {{ join "," . | quote }}
+{{- end }}
 {{- end }}
 {{- if .Values.bitbucket.enabled }}
 - name: BITBUCKET_APP_CLIENT_ID
@@ -398,6 +429,25 @@
     secretKeyRef:
       name: {{ .Values.resend.auth.existingSecret }}
       key: resend-api-key
+{{- end }}
+{{- /*
+  Secret Proxy (beta): only when the managed Iron Proxy is installed
+  (templates/secret-proxy.yaml, which also checks the required values). The
+  token comes from the same existing Secret Iron Proxy uses. The required
+  egress group matches the label the proxy's NetworkPolicy admits. Each key
+  can be overridden through .Values.env, like every other default.
+*/}}
+{{- $secretProxy := .Values.secretProxy | default dict }}
+{{- if $secretProxy.enabled }}
+- name: SECRET_PROXY_ENABLED
+  value: "true"
+- name: SECRET_PROXY_CONTROL_TOKEN
+  valueFrom:
+    secretKeyRef:
+      name: {{ ($secretProxy.controlToken | default dict).existingSecret }}
+      key: {{ ($secretProxy.controlToken | default dict).key | default "control-token" }}
+- name: SECRET_PROXY_REQUIRED_EGRESS_GROUP
+  value: {{ ($secretProxy.sandbox | default dict).egressGroup | quote }}
 {{- end }}
 {{- if .Values.smtp.enabled }}
 - name: SMTP_HOST
@@ -829,13 +879,22 @@ the app UI and webhook users are matched by email. */}}
 {{- $agentServerEnv = deepCopy ((get .Values.global "agentServerEnv") | default dict) }}
 {{- end }}
 {{- $agentServerEnv = mergeOverwrite $agentServerEnv (deepCopy (.Values.agentServerEnv | default dict)) }}
-{{- if $agentServerEnv }}
+{{- /* runtime-api defines the shared helper; validations.yaml rejects the
+       relay without it. */}}
+{{- $gitlabRelayOn := and (include "openhands.gitlabRelay.values" . | fromYaml).enabled (index .Values "runtime-api" | default dict).enabled }}
+{{- if or $agentServerEnv (and $gitlabRelayOn (get $envOverrides "OH_AGENT_SERVER_ENV")) }}
 {{- $envOverrides = deepCopy $envOverrides }}
 {{- $base := dict }}
 {{- with (get $envOverrides "OH_AGENT_SERVER_ENV") }}
 {{- $base = mustFromJson (. | toString) }}
 {{- end }}
-{{- $_ := set $envOverrides "OH_AGENT_SERVER_ENV" (mustToJson (mergeOverwrite $base $agentServerEnv)) }}
+{{- $sandboxEnv := mergeOverwrite $base $agentServerEnv }}
+{{- if $gitlabRelayOn }}
+{{- /* Keep sandbox traffic to the relay off any forward proxy; runtime-api
+       applies the same helper to the warm-runtime env. */}}
+{{- $sandboxEnv = mergeOverwrite $sandboxEnv (include "runtime-api.gitlabRelay.sandboxNoProxyEnv" (dict "env" $sandboxEnv "global" .Values.global) | fromJson) }}
+{{- end }}
+{{- $_ := set $envOverrides "OH_AGENT_SERVER_ENV" (mustToJson $sandboxEnv) }}
 {{- end }}
 {{- /* Build a lookup dict of override keys for O(1) membership checks */}}
 {{- $overrideKeys := dict }}
