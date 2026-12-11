@@ -2171,7 +2171,7 @@ agent-canvas:
 
   image:
     repository: ghcr.io/openhands/agent-canvas
-    # tag: supplied at deploy time via the OpenHands deploy workflow.
+    tag: sha-e90f26e
 
   ingress:
     enabled: false
