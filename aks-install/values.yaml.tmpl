@@ -49,7 +49,7 @@ sandbox:
   apiHostname: https://runtime-api.${BASE_DOMAIN}
 env:
   RUNTIME_URL_PATTERN: "https://{runtime_id}-runtime.${BASE_DOMAIN}"
-  LITELLM_DEFAULT_MODEL: litellm_proxy/claude-sonnet-4-5
+  LITELLM_DEFAULT_MODEL: litellm_proxy/claude-sonnet-5-5
 runtime-api:
   sandbox_namespace: openhands-runtimes
   ingress:
@@ -91,9 +91,9 @@ litellm-helm:
     workload: openhands-platform
   proxy_config:
     model_list:
-      - model_name: claude-sonnet-4-5
+      - model_name: claude-sonnet-5-5
         litellm_params:
-          model: anthropic/claude-sonnet-4-5
+          model: anthropic/claude-sonnet-5-5
           api_key: os.environ/ANTHROPIC_API_KEY
 redis:
   master:
