@@ -105,6 +105,54 @@ data:
       esac
     }
 
+    # Bring the default role of realms created from older templates in line with
+    # the current template. Updates don't otherwise touch roles, so apply it
+    # explicitly.
+    harden_default_role() {
+      REALM_URL=$1
+      keycloak_get_optional "$REALM_URL" || return 1
+      DEFAULT_ROLE_ID=$(printf '%s\n' "$RESPONSE" | jq -r '.defaultRole.id // empty') || return 1
+      keycloak_get_optional "$REALM_URL/clients?clientId=realm-management" || return 1
+      REALM_MANAGEMENT_ID=$(printf '%s\n' "$RESPONSE" | jq -r '.[0].id // empty') || return 1
+      if [ -z "$DEFAULT_ROLE_ID" ] || [ -z "$REALM_MANAGEMENT_ID" ]; then
+        echo "ERROR: could not find the realm's default role or its realm-management client." >&2
+        return 1
+      fi
+      COMPOSITES_URL="$REALM_URL/roles-by-id/$DEFAULT_ROLE_ID/composites"
+      keycloak_get_optional "$COMPOSITES_URL/clients/$REALM_MANAGEMENT_ID" || return 1
+      if [ -z "$RESPONSE" ]; then
+        echo "ERROR: Keycloak did not return the default role's realm-management composites." >&2
+        return 1
+      fi
+      printf '%s\n' "$RESPONSE" | jq '[.[] | select(.name == "impersonation")]' \
+        > /tmp/default-role-composites.json || return 1
+      if jq -e 'length > 0' /tmp/default-role-composites.json >/dev/null; then
+        keycloak_write DELETE "$COMPOSITES_URL" /tmp/default-role-composites.json || return 1
+        echo "  Updated the default role."
+      fi
+    }
+
+    # Admins sign in through the master realm, so this realm doesn't use its own
+    # admin console and admin-cli clients. Updates skip built-in clients, so
+    # disable them explicitly.
+    disable_realm_admin_clients() {
+      REALM_URL=$1
+      for ADMIN_CLIENT in admin-cli security-admin-console; do
+        keycloak_get_optional "$REALM_URL/clients?clientId=$ADMIN_CLIENT" || return 1
+        if [ -z "$RESPONSE" ]; then
+          echo "ERROR: Keycloak did not return the realm's $ADMIN_CLIENT client." >&2
+          return 1
+        fi
+        printf '%s\n' "$RESPONSE" | jq '.[] | select(.enabled == true) | .enabled = false' \
+          > /tmp/realm-admin-client.json || return 1
+        if [ -s /tmp/realm-admin-client.json ]; then
+          CLIENT_UUID=$(jq -r '.id' /tmp/realm-admin-client.json) || return 1
+          keycloak_write PUT "$REALM_URL/clients/$CLIENT_UUID" /tmp/realm-admin-client.json || return 1
+          echo "  Disabled client: $ADMIN_CLIENT"
+        fi
+      done
+    }
+
     echo "Waiting for Keycloak to be ready..."
     until curl --output /dev/null --silent --head --fail $KEYCLOAK_SERVER_URL; do
         echo '.'
@@ -389,6 +437,12 @@ data:
           fi
         done
       done
+
+      # 5. Bring the default role in line with the realm template.
+      harden_default_role "$KC_REALM" || exit 1
+
+      # 6. Disable the realm's unused admin console and admin-cli clients.
+      disable_realm_admin_clients "$KC_REALM" || exit 1
 
       # Each step above is idempotent — PUTs and POSTs can safely be rerun.
       # If the script fails midway, the next pod restart will re-apply all steps

@@ -69,9 +69,6 @@
             "uma_authorization"
           ],
           "client": {
-            "realm-management": [
-              "impersonation"
-            ],
             "broker": [
               "read-token"
             ],
@@ -622,7 +619,7 @@
       "clientId": "admin-cli",
       "name": "${client_admin-cli}",
       "surrogateAuthRequired": false,
-      "enabled": true,
+      "enabled": false,
       "alwaysDisplayInConsole": false,
       "clientAuthenticatorType": "client-secret",
       "redirectUris": [],
@@ -831,7 +828,7 @@
       "rootUrl": "${authAdminUrl}",
       "baseUrl": "/admin/$KEYCLOAK_REALM_NAME/console/",
       "surrogateAuthRequired": false,
-      "enabled": true,
+      "enabled": false,
       "alwaysDisplayInConsole": false,
       "clientAuthenticatorType": "client-secret",
       "redirectUris": [
