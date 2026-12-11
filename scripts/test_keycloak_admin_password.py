@@ -1000,3 +1000,101 @@ def test_pre_upgrade_check_does_not_blame_the_password_when_the_admin_login_gets
         server.shutdown()
     assert "stopped answering during the admin login check" in out
     assert "Set the Keycloak Admin Password" not in out
+
+
+def run_realm_function(function, realm_url, token, tmp_path):
+    template = (
+        ROOT / "charts/openhands/templates/keycloak-config-script.yaml"
+    ).read_text()
+    functions = []
+    for name in ("keycloak_get_optional", "keycloak_write", function):
+        match = re.search(
+            rf"(?ms)^(?P<indent> +){name}\(\) \{{\n.*?^(?P=indent)\}}", template
+        )
+        assert match, name
+        functions.append(textwrap.dedent(match.group()))
+    script = (
+        "set -eu\n" + "\n".join(functions) + f'\n{function} "$1"\n'
+    ).replace("/tmp/", str(tmp_path) + "/")
+    result = subprocess.run(
+        ["sh", "-c", script, "sh", realm_url],
+        env=dict(os.environ, ACCESS_TOKEN=token),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+def test_update_hardens_the_default_role(keycloak, tmp_path):
+    reconcile(keycloak)
+    token = login(keycloak, BOOTSTRAP_PASSWORD)[1]["access_token"]
+    realm_url = keycloak + "/admin/realms/allhands"
+    created = request(
+        keycloak + "/admin/realms",
+        token=token,
+        json_body={"realm": "allhands", "enabled": True},
+    )
+    assert created[0] == 201
+    default_role_id = request(realm_url, token=token)[1]["defaultRole"]["id"]
+    management_id = request(
+        realm_url + "/clients?clientId=realm-management", token=token
+    )[1][0]["id"]
+    management_roles = f"{realm_url}/clients/{management_id}/roles"
+    composites = f"{realm_url}/roles-by-id/{default_role_id}/composites"
+
+    def names(url):
+        return {role["name"] for role in request(url, token=token)[1]}
+
+    # Realms created from older templates carry this composite in the default role.
+    impersonation = request(management_roles + "/impersonation", token=token)[1]
+    assert request(composites, token=token, json_body=[impersonation])[0] == 204
+    assert names(f"{composites}/clients/{management_id}") == {"impersonation"}
+
+    first = run_realm_function("harden_default_role", realm_url, token, tmp_path)
+    assert "Updated the default role" in first
+    assert names(f"{composites}/clients/{management_id}") == set()
+    second = run_realm_function("harden_default_role", realm_url, token, tmp_path)
+    assert "Updated" not in second
+
+    assert {"offline_access", "uma_authorization"} <= names(f"{composites}/realm")
+    assert "impersonation" in names(management_roles + "/realm-admin/composites")
+
+
+def test_admin_clients_are_disabled_on_new_and_existing_realms(keycloak, tmp_path):
+    reconcile(keycloak)
+    token = login(keycloak, BOOTSTRAP_PASSWORD)[1]["access_token"]
+    admin_clients = ("admin-cli", "security-admin-console")
+
+    def create_realm(realm):
+        return request(keycloak + "/admin/realms", token=token, json_body=realm)[0]
+
+    def enabled(realm, client_id):
+        url = f"{keycloak}/admin/realms/{realm}/clients?clientId={client_id}"
+        return [client["enabled"] for client in request(url, token=token)[1]]
+
+    # New realms take both clients from the template, already disabled.
+    template = (
+        ROOT / "charts/openhands/files/allhands-realm-github-provider.json.tmpl"
+    ).read_text()
+    clients = [c for c in json.loads(template)["clients"] if c["clientId"] in admin_clients]
+    fresh = json.dumps({"realm": "fresh", "enabled": True, "clients": clients})
+    assert create_realm(json.loads(fresh.replace("$KEYCLOAK_REALM_NAME", "fresh"))) == 201
+    assert [enabled("fresh", c) for c in admin_clients] == [[False], [False]]
+
+    # Realms created from older templates have both enabled.
+    assert create_realm({"realm": "allhands", "enabled": True}) == 201
+    realm_url = keycloak + "/admin/realms/allhands"
+    assert [enabled("allhands", c) for c in admin_clients] == [[True], [True]]
+
+    first = run_realm_function("disable_realm_admin_clients", realm_url, token, tmp_path)
+    for client_id in admin_clients:
+        assert f"Disabled client: {client_id}" in first
+    assert [enabled("allhands", c) for c in admin_clients] == [[False], [False]]
+    assert enabled("allhands", "account-console") == [True]
+    second = run_realm_function("disable_realm_admin_clients", realm_url, token, tmp_path)
+    assert "Disabled" not in second
+
+    # Admins sign in through the master realm, which keeps its own clients.
+    assert login(keycloak, BOOTSTRAP_PASSWORD)[0] == 200
