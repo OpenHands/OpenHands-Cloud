@@ -589,9 +589,9 @@ You'll need to set your model list for LiteLLM, using the LLM secrets you set ab
 litellm-helm:
   proxy_config:
     model_list:
-      - model_name: "prod/claude-sonnet-4-20250514"
+      - model_name: "claude-sonnet-5-5"
         litellm_params:
-          model: "anthropic/claude-sonnet-4-20250514"
+          model: "anthropic/claude-sonnet-5-5"
           api_key: os.environ/ANTHROPIC_API_KEY
 ```
 

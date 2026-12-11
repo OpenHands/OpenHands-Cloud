@@ -168,8 +168,8 @@ env:
   # a cluster-wide cap. The Replicated installer exposes this as the
   # sandbox_max_num_sandboxes ConfigOption.
   OH_SANDBOX_MAX_NUM_SANDBOXES: "10"
-  # replace prod/claude-3-7-sonnet-20250219 with your LLM model and uncomment or override this variable
-  # LITELLM_DEFAULT_MODEL: "litellm_proxy/prod/claude-3-7-sonnet-20250219"
+  # replace claude-sonnet-5-5 with your LLM model and uncomment or override this variable
+  # LITELLM_DEFAULT_MODEL: "litellm_proxy/claude-sonnet-5-5"
 
 # Legacy location for the agent-server (sandbox) runtime env map. Prefer
 # global.agentServerEnv, which the runtime-api subchart also mirrors into the
@@ -835,13 +835,9 @@ litellm-helm:
       }
     model_list:
     # UPDATE to use models that you have access to and have an API key stored in the litellm-env-secrets secret
-    # - model_name: "prod/claude-3-5-sonnet-20241022"
+    # - model_name: "claude-sonnet-5-5"
     #   litellm_params:
-    #     model: "anthropic/claude-3-5-sonnet-20241022"
-    #     api_key: os.environ/ANTHROPIC_API_KEY
-    # - model_name: "prod/claude-3-7-sonnet-20250219"
-    #   litellm_params:
-    #     model: "anthropic/claude-3-7-sonnet-20250219"
+    #     model: "anthropic/claude-sonnet-5-5"
     #     api_key: os.environ/ANTHROPIC_API_KEY
     general_settings:
       # When true, LiteLLM forwards client x-* headers and anthropic-beta to upstream LLM providers.

@@ -8,13 +8,13 @@
 # Optional env:
 #   CHANNEL_SLUG    Replicated channel slug (default: unstable)
 #   NAMESPACE       target namespace (default: openhands)
-#   LLM_MODEL       Anthropic model id (default: claude-sonnet-4-5-20250929)
+#   LLM_MODEL       Anthropic model id (default: claude-sonnet-5-5)
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 namespace="${NAMESPACE:-openhands}"
 channel="${CHANNEL_SLUG:-unstable}"
-model="${LLM_MODEL:-claude-sonnet-4-5-20250929}"
+model="${LLM_MODEL:-claude-sonnet-5-5}"
 
 : "${BASE_DOMAIN:?set BASE_DOMAIN}"
 : "${LICENSE_EMAIL:?set LICENSE_EMAIL}"
