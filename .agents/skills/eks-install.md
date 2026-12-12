@@ -46,9 +46,8 @@ shared and listed further down.
 - **IRSA needs the cluster's OIDC provider.** `eksctl create cluster --with-oidc`
   provisions it. Both the EBS CSI role and any cert-manager Route53 DNS-01 role
   depend on it.
-- **DNS-01 uses Route53, not Cloud DNS.** The wildcard sandbox cert (if you get
-  that far) comes from a cert-manager issuer with a `route53` solver bound to an
-  IRSA service account; flat per-host certs use HTTP-01 over the NLB.
+- **Give the Route 53 DNS-01 solver zone access.** Bind its AWS role to the
+  cert-manager service account with IRSA.
 
 ## Ask the user before starting
 
@@ -90,9 +89,32 @@ export CTX=${CLUSTER}.${REGION}.eksctl.io STORAGE_CLASS=gp3 CLUSTER_ISSUER=letse
 ./eks-install/install.sh
 ```
 
-Then open `https://app.$BASE_DOMAIN`, log in with GitHub, and start a conversation.
+Complete the wildcard TLS setup below before opening `https://app.$BASE_DOMAIN`,
+logging in with GitHub, and starting a conversation.
 Set `REGISTRY=replicated LICENSE_EMAIL=... LICENSE_ID=...` on `install.sh` to pull
 from `registry.replicated.com` instead of ghcr.
+
+## Sandbox DNS and TLS
+
+For flat sandbox hostnames, use a Route 53 wildcard alias or CNAME to the NLB
+and a wildcard certificate issued with DNS-01. The cluster script applies the
+HTTP-01 issuer. Configure the Route 53 DNS-01 issuer, wildcard Certificate,
+and Traefik default `TLSStore` for the sandbox path.
+
+Keep each sandbox Ingress and its host rules. If ExternalDNS watches Ingresses
+and Services and only sandbox resources carry the `runtime_id` label, add
+`!runtime_id` to its `labelFilter`. For a targeted annotation on generated
+Ingresses, follow the
+[DNS and TLS guide](https://docs.openhands.dev/enterprise/k8s-install/dns-and-tls).
+Preserve stable DNS records, TXT ownership settings, and cert-manager's DNS-01
+access.
+
+Start a fresh sandbox, check its Ingress and trusted HTTPS, then confirm it
+reaches `READY` and runs an agent tool. Compare the Route 53 record sets before
+and after ExternalDNS reconciliation and verify zero new sandbox records or
+ownership TXT records. `upsert-only` retains historical records. Handle removal
+as a separately reviewed, one-time cleanup limited to confirmed stale sandbox
+records and their ownership TXT records, with a zone export for rollback.
 
 ## Constraints that bite (do not "fix" these away)
 
@@ -119,10 +141,8 @@ from `registry.replicated.com` instead of ghcr.
   `--context` on everything; pod and namespace names are identical across
   clusters, which makes a wrong reading look plausible. Print the exact match and
   the keep-list before deleting (the teardown script does this).
-- **Let's Encrypt HTTP-01 validates over the NLB, so the wildcard record must
-  resolve first.** If certs stay `Pending`, check the CNAME propagated
-  (`dig +short app.$BASE_DOMAIN`) before blaming cert-manager. Use the LE staging
-  issuer while iterating to avoid rate limits.
+- **If wildcard issuance stays pending**, check the Route 53 challenge and
+  solver access. Use the Let's Encrypt staging issuer while testing issuance.
 
 ### Chart-level (shared with the local-kind skill)
 
@@ -131,10 +151,10 @@ from `registry.replicated.com` instead of ghcr.
   failed because path mode is only supported with ingress-nginx` and every sandbox
   fails to start. Use subdomain routing (`RUNTIME_URL_SEPARATOR: "-"`,
   `RUNTIME_URL_PATTERN: https://{runtime_id}-runtime.<base>`), which the values
-  template already does. Subdomain routing needs a **wildcard certificate**;
-  HTTP-01 cannot issue wildcards, so it needs the Route53 DNS-01 solver and
-  `runtime-api.env.RUNTIME_CERT_SECRET`. **This wildcard/sandbox path is not yet
-  validated on EKS** — conversations were never confirmed working end to end.
+  template already does. Serve the wildcard certificate through Traefik's default
+  `TLSStore` and TLS-enabled entry point, or configure
+  `runtime-api.env.RUNTIME_CERT_SECRET` when the ingress controller requires an
+  explicit Secret on the sandbox Ingress.
 - **The GitHub App callback is derived from the base domain passed to
   `create_github_app`**, not your ingress host. It sets `url:
   https://app.{base_domain}` and registers exactly one callback,
@@ -174,7 +194,7 @@ from `registry.replicated.com` instead of ghcr.
 - `https://app.$BASE_DOMAIN` serves the login page (200, publicly trusted cert).
 - Login with the GitHub App completes.
 - A conversation gets a `runtime-*` pod, an ingress at `<id>-runtime.$BASE_DOMAIN`,
-  and an agent reply. (Blocked until the wildcard cert path above is validated.)
+  trusted HTTPS, and an agent reply.
 
 ## Teardown
 

@@ -12,7 +12,7 @@ tests:
     set:
       enabled: true
       global.agentServerImage.tag: 1.70.0-python
-      global.fuseyImage.version: 0.0.15
+      global.fuseyImage.version: 0.0.16
       runtime-api.fuseMount.enabled: true
       runtime-api.fuseMount.bucket: workspaces
       runtime-api.fuseMount.runtimeApiBaseUrl: https://runtime-api.example.com
@@ -21,7 +21,7 @@ tests:
       - template: charts/runtime-api/templates/warm-runtimes-configmap.yaml
         matchRegex:
           path: data["warm-runtimes.json"]
-          pattern: '"image": "ghcr.io/openhands/agent-server-fusey:1.70.0-python-fusey0.0.15"'
+          pattern: '"image": "ghcr.io/openhands/agent-server-fusey:1.70.0-python-fusey0.0.16"'
       - template: charts/runtime-api/templates/warm-runtimes-configmap.yaml
         matchRegex:
           path: data["warm-runtimes.json"]
@@ -35,3 +35,47 @@ tests:
         notMatchRegex:
           path: data["warm-runtimes.json"]
           pattern: fusey
+
+  - it: clones an ungrouped base while a grouped spec exists alongside it
+    set:
+      enabled: true
+      runtime-api.fuseMount.enabled: true
+      runtime-api.fuseMount.bucket: workspaces
+      runtime-api.fuseMount.runtimeApiBaseUrl: https://runtime-api.example.com
+      runtime-api.warmRuntimes.enabled: true
+      runtime-api.warmRuntimes.fuse.enabled: true
+      runtime-api.warmRuntimes.configsByName.secret_proxy:
+        name: v1_secret_proxy
+        working_dir: /workspace/project
+        command: [agent-server]
+        count: 0
+        egress_group: secret-proxy
+    asserts:
+      - template: charts/runtime-api/templates/warm-runtimes-configmap.yaml
+        matchRegex:
+          path: data["warm-runtimes.json"]
+          pattern: '"name": "v1_fuse",[^{}]*?"fuse_s3_mount": true'
+      - template: charts/runtime-api/templates/warm-runtimes-configmap.yaml
+        notMatchRegex:
+          path: data["warm-runtimes.json"]
+          pattern: '"name": "v1_fuse",[\s\S]*"egress_group"'
+
+  - it: rejects a grouped Sandbox Spec as the fuse base
+    set:
+      enabled: true
+      runtime-api.fuseMount.enabled: true
+      runtime-api.fuseMount.bucket: workspaces
+      runtime-api.fuseMount.runtimeApiBaseUrl: https://runtime-api.example.com
+      runtime-api.warmRuntimes.enabled: true
+      runtime-api.warmRuntimes.fuse.enabled: true
+      runtime-api.warmRuntimes.configsByName.secret_proxy:
+        name: v1_secret_proxy
+        working_dir: /workspace/project
+        command: [agent-server]
+        count: 0
+        egress_group: secret-proxy
+      runtime-api.warmRuntimes.fuse.baseName: v1_secret_proxy
+    asserts:
+      - template: charts/runtime-api/templates/warm-runtimes-configmap.yaml
+        failedTemplate:
+          errorPattern: 'baseName "v1_secret_proxy" sets egress_group'

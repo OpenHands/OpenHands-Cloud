@@ -31,6 +31,15 @@ spec:
   {{- end }}
     http:
       paths:
+      {{- if .Values.secretProxy.enabled }}
+      - path: /api/secret-proxy
+        pathType: Prefix
+        backend:
+          service:
+            name: openhands-secret-proxy-ingress-deny
+            port:
+              number: 8080
+      {{- end }}
       - path: /
         pathType: Prefix
         backend:

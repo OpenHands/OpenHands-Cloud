@@ -108,6 +108,9 @@ export class ConversationPage extends BasePage {
     // `conversation-status-working`). We accept any of these signals so the
     // helper works against both shells during the Canvas migration.
     //
+    // A finished conversation is ready too: a fast agent can finish before
+    // the page loads, so no working or active pill ever shows.
+    //
     // The error-banner branch is a sentinel: it only resolves when an error
     // actually appears. On timeout it stays pending (never resolves), so it
     // cannot short-circuit the race — the full timeout budget is left to the
@@ -119,6 +122,7 @@ export class ConversationPage extends BasePage {
       .or(this.page.getByTestId("chat-status-indicator"))
       .or(this.page.getByTestId("conversation-status-active"))
       .or(this.page.getByTestId("conversation-status-working"))
+      .or(this.page.getByTestId("conversation-status-check"))
       .first();
     const outcome = await Promise.race([
       readyText

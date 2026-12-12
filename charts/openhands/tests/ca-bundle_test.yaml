@@ -1,0 +1,26 @@
+suite: CA bundle resource creation
+templates:
+  - ca-bundle.yaml
+set:
+  automation.enabled: false
+tests:
+  - it: renders the Bundle by default when the CA bundle is enabled
+    set:
+      caBundle.enabled: true
+    asserts:
+      - isKind:
+          of: Bundle
+      - equal:
+          path: metadata.name
+          value: openhands-ca-bundle
+  - it: skips the Bundle when the ConfigMap already exists
+    set:
+      caBundle.enabled: true
+      caBundle.createTrustManagerBundle: false
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: renders nothing when the CA bundle is disabled
+    asserts:
+      - hasDocuments:
+          count: 0

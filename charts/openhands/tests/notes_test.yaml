@@ -179,3 +179,61 @@ tests:
     asserts:
       - notMatchRegexRaw:
           pattern: "Agent Canvas lock URL"
+  - it: warns that the upgrade deletes emptyDir MinIO objects
+    release:
+      upgrade: true
+    set:
+      minio.enabled: true
+    kubernetesProvider: &live-minio-no-gomaxprocs
+      scheme:
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: RELEASE-NAME-minio, namespace: NAMESPACE}
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: minio
+                    env:
+                      - {name: MINIO_ROOT_USER, value: x}
+    asserts:
+      - matchRegexRaw:
+          pattern: "replaces the bundled MinIO pod to set GOMAXPROCS"
+  - it: skips the MinIO warning when persistence is enabled
+    release:
+      upgrade: true
+    set:
+      minio.enabled: true
+      minio.persistence.enabled: true
+    kubernetesProvider: *live-minio-no-gomaxprocs
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "bundled MinIO pod"
+  - it: skips the MinIO warning once the live pod sets GOMAXPROCS
+    release:
+      upgrade: true
+    set:
+      minio.enabled: true
+    kubernetesProvider:
+      scheme:
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: RELEASE-NAME-minio, namespace: NAMESPACE}
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: minio
+                    env:
+                      - {name: GOMAXPROCS, value: "1"}
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "bundled MinIO pod"

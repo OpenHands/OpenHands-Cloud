@@ -117,12 +117,20 @@ export async function createOrg(
 }
 
 /**
+ * One key name per org. The server returns a user's existing key for a
+ * matching name, and that key stays bound to the org it was first made for.
+ */
+export function orgApiKeyName(orgId: string): string {
+  return `e2e-org-${orgId}`;
+}
+
+/**
  * Provision a user into an organization via
  * ``POST /api/organizations/provision-user``.
  *
  * The target org is supplied via the ``X-Org-Id`` header. The call is
  * idempotent: re-running for an existing user only ensures org membership and
- * returns the existing API key.
+ * returns the existing API key. The key name defaults to one per org.
  */
 export async function provisionUser(
   baseUrl: string,
@@ -134,7 +142,10 @@ export async function provisionUser(
   const response = await fetch(url, {
     method: "POST",
     headers: superAdminHeaders(apiKey, orgId),
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      ...payload,
+      api_key_name: payload.api_key_name ?? orgApiKeyName(orgId),
+    }),
   });
 
   if (!response.ok) {
@@ -144,6 +155,47 @@ export async function provisionUser(
     );
   }
   return (await response.json()) as ProvisionUserResponse;
+}
+
+/**
+ * Invite ``email`` into ``orgId`` as a member via
+ * ``POST /api/organizations/{org_id}/members/invite`` and return its
+ * acceptance link. A superadmin may invite into an org it is
+ * not a member of (OHE-2769).
+ */
+export async function inviteToOrg(
+  baseUrl: string,
+  apiKey: string,
+  orgId: string,
+  email: string,
+): Promise<string> {
+  assertE2eOnlyEmail(email);
+  const url = new URL(
+    `api/organizations/${orgId}/members/invite`,
+    baseUrl,
+  ).toString();
+  const response = await fetch(url, {
+    method: "POST",
+    headers: superAdminHeaders(apiKey),
+    body: JSON.stringify({ emails: [email], role: "member" }),
+  });
+  const body = await response.text();
+  if (!response.ok) {
+    throw new Error(
+      `inviteToOrg failed (${response.status} ${response.statusText}): ${body}`,
+    );
+  }
+  const { successful, failed } = JSON.parse(body) as {
+    successful: Array<{ email: string; invite_url: string | null }>;
+    failed: Array<{ email: string; error: string }>;
+  };
+  const inviteUrl = successful[0]?.invite_url;
+  if (!inviteUrl) {
+    throw new Error(
+      `inviteToOrg returned no invite_url for ${email}; failed: ${JSON.stringify(failed)}`,
+    );
+  }
+  return inviteUrl;
 }
 
 /** Delete any non-personal organization as a superadmin. A 404 counts as already deleted. */

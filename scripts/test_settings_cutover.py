@@ -20,7 +20,7 @@ def render(*args):
 @pytest.mark.parametrize('flags', [[], ['--is-upgrade'], ['--set', 'databaseMigrations.migrate=false']])
 def test_default_refuses_enterprise_render(flags):
     result = render(*flags)
-    assert result.returncode and 'Settings migration 223 is not rolling-compatible' in result.stderr
+    assert result.returncode and 'Settings document migration is not rolling-compatible' in result.stderr
 
 
 def test_migrate_requires_migrator():

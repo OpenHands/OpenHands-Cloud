@@ -140,6 +140,7 @@ spec:
             port: 3000
           initialDelaySeconds: 10
           periodSeconds: 10
+          timeoutSeconds: {{ .Values.deployment.livenessProbe.timeoutSeconds }}
           failureThreshold: 3
         readinessProbe:
           httpGet:
@@ -147,6 +148,7 @@ spec:
             port: 3000
           initialDelaySeconds: 5
           periodSeconds: 10
+          timeoutSeconds: {{ .Values.deployment.readinessProbe.timeoutSeconds }}
           failureThreshold: 3
         volumeMounts:
           {{- include "openhands.caBundle.volumeMount" . | nindent 10 }}

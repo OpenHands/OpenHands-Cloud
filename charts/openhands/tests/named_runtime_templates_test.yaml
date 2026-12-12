@@ -110,3 +110,26 @@ tests:
       - notMatchRegex:
           path: data["warm-runtimes.json"]
           pattern: persistent_storage_size
+
+  - it: keeps egress_group and a zero count on a named spec without changing ungrouped specs
+    set:
+      runtime-api.warmRuntimes.enabled: true
+      runtime-api.warmRuntimes.count: 2
+      runtime-api.warmRuntimes.configsByName.secret_proxy:
+        name: v1_secret_proxy
+        working_dir: /workspace/project
+        command: [agent-server]
+        count: 0
+        egress_group: secret-proxy
+    asserts:
+      - matchRegex:
+          path: data["warm-runtimes.json"]
+          pattern: '"name": "v1_secret_proxy",[\s\S]*?"count": 0,[\s\S]*?"egress_group": "secret-proxy"'
+      # The default v1_current entry renders first; it gains no egress_group.
+      - notMatchRegex:
+          path: data["warm-runtimes.json"]
+          pattern: '"name": "v1_current",[\s\S]*"egress_group"[\s\S]*"name": "v1_secret_proxy"'
+      # No proxy env is added to any spec.
+      - notMatchRegex:
+          path: data["warm-runtimes.json"]
+          pattern: '"(HTTPS?_PROXY|https?_proxy|NO_PROXY|no_proxy)"'

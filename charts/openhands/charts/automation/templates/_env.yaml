@@ -168,6 +168,7 @@
 - name: LMNR_FORCE_HTTP
   value: {{ .Values.lmnrForceHttp | quote }}
 {{- end }}
+{{- if .Values.datadog.enabled }}
 # Datadog configuration
 - name: DD_AGENT_HOST
   value: "datadog-agent.all-hands-system.svc.cluster.local"
@@ -179,6 +180,12 @@
   value: {{ .Values.datadog.env | quote }}
 - name: DD_TRACE_ENABLED
   value: "true"
+{{- else }}
+- name: DD_TRACE_ENABLED
+  value: "false"
+- name: DD_INSTRUMENTATION_TELEMETRY_ENABLED
+  value: "false"
+{{- end }}
 {{- end }}
 
 {{/*
