@@ -23,6 +23,8 @@ def collectors():
             "openhands",
             "charts/openhands",
             "--set",
+            "settingsCutover=confirmed",
+            "--set",
             "automation.enabled=true",
             # Enabling Automations needs a package store and a durable database.
             "--set",
