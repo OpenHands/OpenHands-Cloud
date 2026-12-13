@@ -19,6 +19,7 @@ These change what a user sees or can do. Each one is either fixed in Helm or giv
 | `ENABLE_LEGACY_LITELLM` | Compose: each user brings an LLM key; no LiteLLM proxy. Helm: the LiteLLM proxy is on, with budgets. | Production installs use the LiteLLM proxy for managed models and budgets. Compose has each user bring a key. |
 | `RATE_LIMITING_ENABLED` | Compose turns rate limiting off. Helm leaves it on. | Production installs keep rate limiting on. Compose turns it off for one evaluator. |
 | `OH_APP_CONVERSATION_SANDBOX_GROUPING_STRATEGY` | Compose shares a sandbox between conversations. Helm gives each conversation its own sandbox. | Helm installs need each conversation in its own sandbox. Compose shares sandboxes to run faster on one local machine. |
+| `FORWARDED_ALLOW_IPS` | Helm trusts forwarded headers from private addresses, so behind the ingress controller the app sees the caller's address. Compose at this `appVersion` leaves it unset, so the app sees its proxy's address. | Compose gets the same default in a later enterprise release. Remove this row when `appVersion` reaches it. |
 
 ## Not compared
 
