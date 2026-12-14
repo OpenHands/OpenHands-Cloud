@@ -39,6 +39,49 @@
 - name: AUTOMATION_GCP_REGION
   value: {{ .Values.gcp.region | quote }}
 {{- end }}
+{{- with .Values.readDatabase.url }}
+- name: AUTOMATION_READ_DB_URL
+  value: {{ tpl . $ | quote }}
+{{- end }}
+{{- with .Values.readDatabase.host }}
+- name: AUTOMATION_READ_DB_HOST
+  value: {{ tpl . $ | quote }}
+{{- end }}
+{{- with .Values.readDatabase.port }}
+- name: AUTOMATION_READ_DB_PORT
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.readDatabase.sslMode }}
+- name: AUTOMATION_READ_DB_SSL_MODE
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.readDatabase.user }}
+- name: AUTOMATION_READ_DB_USER
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.readDatabase.name }}
+- name: AUTOMATION_READ_DB_NAME
+  value: {{ . | quote }}
+{{- end }}
+{{- if .Values.readDatabase.secretName }}
+- name: AUTOMATION_READ_DB_PASS
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.readDatabase.secretName }}
+      key: {{ .Values.readDatabase.secretKey }}
+{{- end }}
+{{- if .Values.gcp.readDbInstance }}
+- name: AUTOMATION_GCP_READ_DB_INSTANCE
+  value: {{ .Values.gcp.readDbInstance | quote }}
+{{- with .Values.gcp.readProject }}
+- name: AUTOMATION_GCP_READ_PROJECT
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.gcp.readRegion }}
+- name: AUTOMATION_GCP_READ_REGION
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
 # Uploaded-package storage (see values.filestore). "google_cloud" normalizes
 # to "gcs", the service's native FILE_STORE value.
 {{- $store := required "automation.filestore.type is required for local Automations; select s3 or gcs and configure a durable package store, or set automation.enabled=false." .Values.filestore.type }}

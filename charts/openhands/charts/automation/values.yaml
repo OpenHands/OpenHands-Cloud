@@ -137,11 +137,27 @@ database:
   superuserSecretName: "postgres-password"
   superuserSecretKey: "password"
 
+# Optional database target for heavy read-only queries. When every value here and
+# gcp.readDbInstance are empty, the service uses the primary database above.
+readDatabase:
+  url: ""
+  host: ""
+  port: ""
+  sslMode: ""
+  user: ""
+  name: ""
+  secretName: ""
+  secretKey: "db-password"
+
 # GCP Cloud SQL (leave empty for non-GCP)
 gcp:
   dbInstance: ""
   project: ""
   region: ""
+  # Optional read-replica Cloud SQL instance for heavy read-only queries.
+  readDbInstance: ""
+  readProject: ""
+  readRegion: ""
 
 # Object storage for uploaded automation packages. Packages must outlive the
 # pod, so this is always a durable object store: any S3-compatible store

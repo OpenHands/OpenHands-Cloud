@@ -1,0 +1,50 @@
+suite: read database env wiring
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: omits read database env vars by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_GCP_READ_DB_INSTANCE
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_READ_DB_PASS
+          any: true
+
+  - it: wires a Cloud SQL read replica with separate read-only credentials
+    set:
+      gcp.project: staging-092324
+      gcp.region: us-central1
+      gcp.readDbInstance: application-db-read-replica
+      readDatabase.user: automation_readonly_user
+      readDatabase.name: automations
+      readDatabase.secretName: automation-read-db-secret
+      readDatabase.secretKey: db-password
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_GCP_READ_DB_INSTANCE
+            value: application-db-read-replica
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_READ_DB_USER
+            value: automation_readonly_user
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_READ_DB_NAME
+            value: automations
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_READ_DB_PASS
+            valueFrom:
+              secretKeyRef:
+                name: automation-read-db-secret
+                key: db-password
