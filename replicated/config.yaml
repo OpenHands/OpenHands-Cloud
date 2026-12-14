@@ -1924,6 +1924,17 @@ spec:
           help_text: Deploy the Agent Canvas UI, served at /canvas on your application hostname. The UI is locked to this instance's OpenHands backend.
           type: bool
           default: "1"
+        - name: canvas_apps_allowed_sources
+          title: Allowed Agent Canvas App Repositories
+          help_text: >-
+            Comma-separated Git repositories that Super Admins may approve
+            Agent Canvas Apps from, as github.com/owner/repo, github:owner/repo
+            or a clone URL. Each entry allows every branch, tag and path in that
+            repository. Apps already approved from a repository that is not
+            listed stop loading until it is listed again; their data is kept.
+          type: text
+          default: github.com/OpenHands/extensions
+          required: false
 
     - name: agent_features
       title: Agent Features
