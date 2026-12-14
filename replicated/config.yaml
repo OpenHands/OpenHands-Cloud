@@ -1932,7 +1932,6 @@ spec:
             or a clone URL. Each entry allows every branch, tag and path in that
             repository. Apps already approved from a repository that is not
             listed stop loading until it is listed again; their data is kept.
-            Leave empty to allow no repository.
           type: text
           default: github.com/OpenHands/extensions
           required: false
