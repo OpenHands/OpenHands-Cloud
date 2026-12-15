@@ -286,6 +286,29 @@ to override when deploying the chart with the default included services
 (without using external data stores). Remember to update the domain names and other
 environment-specific values in the example file before using it.
 
+### Installing on OpenShift
+
+[examples/openshift.yaml](examples/openshift.yaml) is an opt-in values file for OpenShift. It
+changes no chart defaults. It sets the `openshift-default` ingress class for the chart's Ingresses
+and the Runtime API's sandbox Ingresses, which OpenShift serves as Routes, and it sets the pod
+`securityContext` of each OpenHands service, and of that service's Jobs and CronJobs, to IDs from
+the namespace's UID and supplemental-group ranges. Replace its placeholder IDs with your
+namespace's, and choose the hostname, TLS and Route annotations for your cluster. Whether a pod is
+admitted also depends on the SCC your cluster selects for it; the file grants no SCC or RBAC. It
+does not change the bundled third-party charts or any storage settings, or optional workloads that
+set fixed IDs: the device plugin, the secret proxy and the support-bundle TLS hostname preflight
+pod. For sandbox egress rules on OpenShift, see [Sandbox Network Isolation](#openshift).
+
+The file also lists, commented out, settings for a companion Runtime API release that no published
+release ships yet: two switches that let the cluster assign each sandbox pod's identity and give
+each sandbox Route the router's default certificate. Enable them only together with a
+`runtime-api.image.tag` whose release notes list them: older images ignore them. The Runtime API
+takes the scheme of the sandbox URLs it advertises from `RUNTIME_DISABLE_SSL`, which the chart sets
+to `"true"`, so the same block sets it to `"false"`. Keep the app's `env.RUNTIME_URL_PATTERN`
+consistent with `runtime-api.env.RUNTIME_BASE_URL` and `RUNTIME_URL_SEPARATOR`, point DNS for every
+sandbox host at the router, and make sure the router's default certificate covers every generated
+sandbox host.
+
 ## Installation
 
 ### Initial setup

@@ -1,0 +1,132 @@
+suite: OpenShift example values
+# examples/openshift.yaml is opt-in. These tests render it on top of the chart
+# defaults to pin what it changes, and render the defaults alone to show they
+# are unchanged.
+templates:
+  - deployment.yaml
+  # deployment.yaml checksums this ConfigMap into its pod annotations, so it
+  # must be compiled alongside it for the render to succeed.
+  - litellm-config-script.yaml
+  - maintenance-tasks-cronjob.yaml
+  - ingress-root.yaml
+  - charts/runtime-api/templates/deployment.yaml
+  - charts/runtime-api/templates/cleanup-cronjob.yaml
+  - charts/agent-canvas/templates/deployment.yaml
+tests:
+  - it: pins the app pod and its CronJobs to the namespace IDs, keeping the chart's other keys
+    values:
+      - ../examples/openshift.yaml
+    set:
+      enabled: true
+    asserts:
+      - template: deployment.yaml
+        equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsUser: 1000680000
+            runAsGroup: 1000680000
+            fsGroup: 1000680000
+            fsGroupChangePolicy: Always
+            runAsNonRoot: true
+            supplementalGroups: [42420]
+      - template: maintenance-tasks-cronjob.yaml
+        equal:
+          path: spec.jobTemplate.spec.template.spec.securityContext.runAsUser
+          value: 1000680000
+      - template: maintenance-tasks-cronjob.yaml
+        equal:
+          path: spec.jobTemplate.spec.template.spec.securityContext.supplementalGroups
+          value: [42420]
+
+  - it: pins the runtime-api pod and its CronJobs and sets the OpenShift ingress class
+    values:
+      - ../examples/openshift.yaml
+    set:
+      enabled: true
+    asserts:
+      - template: charts/runtime-api/templates/deployment.yaml
+        equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsUser: 1000680000
+            runAsGroup: 1000680000
+            fsGroup: 1000680000
+            fsGroupChangePolicy: Always
+            runAsNonRoot: true
+            supplementalGroups: [1000]
+      - template: charts/runtime-api/templates/cleanup-cronjob.yaml
+        equal:
+          path: spec.jobTemplate.spec.template.spec.securityContext.runAsUser
+          value: 1000680000
+      - template: charts/runtime-api/templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INGRESS_CLASS
+            value: openshift-default
+
+  - it: leaves the unreleased Runtime API switches off
+    values:
+      - ../examples/openshift.yaml
+    set:
+      enabled: true
+    asserts:
+      - template: charts/runtime-api/templates/deployment.yaml
+        notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: RUNTIME_CLUSTER_ASSIGNED_IDENTITY
+      - template: charts/runtime-api/templates/deployment.yaml
+        notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: RUNTIME_INGRESS_USE_DEFAULT_TLS
+
+  - it: pins the agent-canvas pod
+    values:
+      - ../examples/openshift.yaml
+    asserts:
+      - template: charts/agent-canvas/templates/deployment.yaml
+        equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsUser: 1000680000
+            runAsGroup: 1000680000
+            fsGroup: 1000680000
+            runAsNonRoot: true
+            supplementalGroups: [42420]
+
+  - it: serves the app through the openshift-default ingress class
+    values:
+      - ../examples/openshift.yaml
+    set:
+      enabled: true
+      ingress.enabled: true
+      ingress.host: openhands.apps.example.com
+    asserts:
+      - template: ingress-root.yaml
+        equal:
+          path: spec.ingressClassName
+          value: openshift-default
+
+  - it: keeps the chart defaults without the example
+    set:
+      enabled: true
+    asserts:
+      - template: deployment.yaml
+        equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsUser: 42420
+            runAsGroup: 42420
+            fsGroup: 42420
+            fsGroupChangePolicy: Always
+            runAsNonRoot: true
+      - template: charts/runtime-api/templates/deployment.yaml
+        notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: INGRESS_CLASS
