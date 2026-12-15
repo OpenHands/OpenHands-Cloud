@@ -4,11 +4,10 @@ name: Preview Helm Charts
 # change can be installed before it merges. release-please owns chart versions
 # now, so there is no manual version bump to gate on — a changed chart is enough.
 #
-# The preview version is the patch-bumped Chart.yaml version plus
-# -alpha.<PR>.<short-sha>, e.g. with the last release at 0.7.68 a PR #812
-# preview is 0.7.69-alpha.812.abc1234. Patch-bumping keeps it ordered after
-# the last stable release; the short SHA gives each PR update a unique preview
-# tag so downstream deploy repos can pin an immutable chart artifact.
+# The preview version is the patch-bumped Chart.yaml version plus -alpha.<PR>,
+# e.g. with the last release at 0.7.68 a PR #812 preview is 0.7.69-alpha.812.
+# Patch-bumping keeps it ordered after the last stable release; the PR number
+# gives one moving preview tag per PR.
 on:
   pull_request:
 
@@ -108,8 +107,7 @@ jobs:
           BASE=$(yq '.version' "${CHART_PATH}/Chart.yaml")
           # Patch-bump so the preview sorts after the last stable release.
           NEXT=$(echo "$BASE" | awk -F. '{printf "%d.%d.%d", $1, $2, $3 + 1}')
-          SHORT_SHA=$(git rev-parse --short=7 HEAD)
-          PREVIEW="${NEXT}-alpha.${PR_NUMBER}.${SHORT_SHA}"
+          PREVIEW="${NEXT}-alpha.${PR_NUMBER}"
           echo "Base (last released): ${BASE} -> preview: ${PREVIEW}"
           yq -i ".version = \"${PREVIEW}\"" "${CHART_PATH}/Chart.yaml"
           echo "version=${PREVIEW}" >> "$GITHUB_OUTPUT"
