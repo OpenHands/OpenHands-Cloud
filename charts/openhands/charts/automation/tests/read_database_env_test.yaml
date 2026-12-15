@@ -48,3 +48,43 @@ tests:
               secretKeyRef:
                 name: automation-read-db-secret
                 key: db-password
+      - contains:
+          path: spec.template.spec.initContainers
+          content:
+            name: grant-read-database-user
+          any: true
+      - matchRegex:
+          path: spec.template.spec.initContainers[1].command[2]
+          pattern: GRANT SELECT ON ALL TABLES IN SCHEMA public
+      - matchRegex:
+          path: spec.template.spec.initContainers[1].command[2]
+          pattern: ALTER DEFAULT PRIVILEGES FOR ROLE
+
+  - it: prepares read-only role when creating database users
+    set:
+      database.createDatabaseUser: true
+      database.host: postgres.example
+      database.superuserSecretName: postgres-superuser
+      readDatabase.user: automation_readonly_user
+      readDatabase.secretName: automation-read-db-secret
+      readDatabase.secretKey: db-password
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: READ_DB_USER
+            value: automation_readonly_user
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: READ_DB_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: automation-read-db-secret
+                key: db-password
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: ALTER ROLE :"read_db_user" SET default_transaction_read_only = on
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: ALTER DEFAULT PRIVILEGES FOR ROLE :"db_user"
