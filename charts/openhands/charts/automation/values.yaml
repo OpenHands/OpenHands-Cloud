@@ -137,11 +137,37 @@ database:
   superuserSecretName: "postgres-password"
   superuserSecretKey: "password"
 
+# Optional database target for heavy read-only queries. When every value here and
+# gcp.readDbInstance are empty, the service uses the primary database above.
+# If urlSecretName is set, the service uses AUTOMATION_READ_DB_URL in preference
+# to host/port/user/name/password fields. Inline readDatabase.url is rejected at
+# render time because database URLs commonly contain credentials.
+readDatabase:
+  urlSecretName: ""
+  urlSecretKey: "url"
+  host: ""
+  port: ""
+  sslMode: ""
+  user: ""
+  name: ""
+  secretName: ""
+  secretKey: "db-password"
+  # Run the post-migration grant backfill init container. Enable this only with
+  # an automation image that includes the read-database service code. This is
+  # required when createDatabaseUser creates a separate read role: migrations run
+  # as the primary database user, so table SELECT grants must be applied after
+  # migrations create app-owned tables.
+  applyGrants: false
+
 # GCP Cloud SQL (leave empty for non-GCP)
 gcp:
   dbInstance: ""
   project: ""
   region: ""
+  # Optional read-replica Cloud SQL instance for heavy read-only queries.
+  readDbInstance: ""
+  readProject: ""
+  readRegion: ""
 
 # Object storage for uploaded automation packages. Packages must outlive the
 # pod, so this is always a durable object store: any S3-compatible store

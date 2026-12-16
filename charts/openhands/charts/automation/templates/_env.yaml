@@ -1,4 +1,13 @@
 {{- define "automation.env.defaults" }}
+{{- if and .Values.readDatabase.secretName (not .Values.readDatabase.user) }}
+{{- fail "automation.readDatabase.secretName requires automation.readDatabase.user so the read password is not paired with the primary database user" }}
+{{- end }}
+{{- if .Values.readDatabase.url }}
+{{- fail "automation.readDatabase.url is not rendered because database URLs often contain credentials; use automation.readDatabase.urlSecretName/urlSecretKey instead" }}
+{{- end }}
+{{- if and .Values.database.createDatabaseUser .Values.readDatabase.user (ne .Values.readDatabase.user .Values.database.user) (not .Values.readDatabase.applyGrants) }}
+{{- fail "automation.database.createDatabaseUser with a separate automation.readDatabase.user requires automation.readDatabase.applyGrants=true so table access is applied after migrations create app-owned tables" }}
+{{- end }}
 # OpenHands API base URL (for dispatching sandbox runs)
 {{- if .Values.openhandsApiUrl }}
 - name: AUTOMATION_OPENHANDS_API_BASE_URL
@@ -38,6 +47,52 @@
   value: {{ .Values.gcp.project | quote }}
 - name: AUTOMATION_GCP_REGION
   value: {{ .Values.gcp.region | quote }}
+{{- end }}
+{{- if .Values.readDatabase.urlSecretName }}
+- name: AUTOMATION_READ_DB_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.readDatabase.urlSecretName }}
+      key: {{ .Values.readDatabase.urlSecretKey }}
+{{- end }}
+{{- with .Values.readDatabase.host }}
+- name: AUTOMATION_READ_DB_HOST
+  value: {{ tpl . $ | quote }}
+{{- end }}
+{{- with .Values.readDatabase.port }}
+- name: AUTOMATION_READ_DB_PORT
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.readDatabase.sslMode }}
+- name: AUTOMATION_READ_DB_SSL_MODE
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.readDatabase.user }}
+- name: AUTOMATION_READ_DB_USER
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.readDatabase.name }}
+- name: AUTOMATION_READ_DB_NAME
+  value: {{ . | quote }}
+{{- end }}
+{{- if .Values.readDatabase.secretName }}
+- name: AUTOMATION_READ_DB_PASS
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.readDatabase.secretName }}
+      key: {{ .Values.readDatabase.secretKey }}
+{{- end }}
+{{- if .Values.gcp.readDbInstance }}
+- name: AUTOMATION_GCP_READ_DB_INSTANCE
+  value: {{ .Values.gcp.readDbInstance | quote }}
+{{- with .Values.gcp.readProject }}
+- name: AUTOMATION_GCP_READ_PROJECT
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.gcp.readRegion }}
+- name: AUTOMATION_GCP_READ_REGION
+  value: {{ . | quote }}
+{{- end }}
 {{- end }}
 # Uploaded-package storage (see values.filestore). "google_cloud" normalizes
 # to "gcs", the service's native FILE_STORE value.
