@@ -140,19 +140,14 @@ spec:
             SQL
                   fi
 
-                  echo "Applying read-only grants for $READ_DB_USER..."
+                  echo "Preparing read-only role $READ_DB_USER..."
                   psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_SUPERUSER" -d "$DB_NAME" \
                     --set=ON_ERROR_STOP=1 \
                     --set=db_name="$DB_NAME" \
-                    --set=db_user="$DB_USER" \
                     --set=read_db_user="$READ_DB_USER" <<'SQL'
             ALTER ROLE :"read_db_user" SET default_transaction_read_only = on;
             GRANT CONNECT ON DATABASE :"db_name" TO :"read_db_user";
             GRANT USAGE ON SCHEMA public TO :"read_db_user";
-            GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"read_db_user";
-            GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO :"read_db_user";
-            ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO :"read_db_user";
-            ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON SEQUENCES TO :"read_db_user";
             SQL
                 fi
 

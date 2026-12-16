@@ -156,11 +156,24 @@ tests:
             name: grant-read-database-user
           any: true
 
-  - it: prepares read-only role when creating database users
+  - it: rejects createDatabaseUser with a separate read role unless post-migration grants are enabled
     set:
       database.createDatabaseUser: true
       database.host: postgres.example
       database.superuserSecretName: postgres-superuser
+      readDatabase.user: automation_readonly_user
+      readDatabase.secretName: automation-read-db-secret
+      readDatabase.secretKey: db-password
+    asserts:
+      - failedTemplate:
+          errorPattern: automation.database.createDatabaseUser with a separate automation.readDatabase.user requires automation.readDatabase.applyGrants=true
+
+  - it: prepares read-only role when creating database users and grants run after migrations
+    set:
+      database.createDatabaseUser: true
+      database.host: postgres.example
+      database.superuserSecretName: postgres-superuser
+      readDatabase.applyGrants: true
       readDatabase.user: automation_readonly_user
       readDatabase.secretName: automation-read-db-secret
       readDatabase.secretKey: db-password
@@ -187,18 +200,23 @@ tests:
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: GRANT USAGE ON SCHEMA public TO :"read_db_user"
-      - matchRegex:
-          path: spec.template.spec.initContainers[0].command[2]
-          pattern: GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"read_db_user"
-      - matchRegex:
-          path: spec.template.spec.initContainers[0].command[2]
-          pattern: GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO :"read_db_user"
-      - matchRegex:
-          path: spec.template.spec.initContainers[0].command[2]
-          pattern: ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO :"read_db_user"
       - notMatchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: ALTER DEFAULT PRIVILEGES FOR ROLE :"db_user"
+          pattern: GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"read_db_user"
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: ALTER DEFAULT PRIVILEGES.*TO :"read_db_user"
+      - contains:
+          path: spec.template.spec.initContainers
+          content:
+            name: grant-read-database-user
+          any: true
+      - matchRegex:
+          path: spec.template.spec.initContainers[2].command[2]
+          pattern: GRANT SELECT ON ALL TABLES IN SCHEMA public
+      - matchRegex:
+          path: spec.template.spec.initContainers[2].command[2]
+          pattern: ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES
 
   - it: does not pass read-only role inputs to create-db-user when read user is the primary user
     set:
