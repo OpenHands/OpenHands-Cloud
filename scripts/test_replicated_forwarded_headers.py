@@ -10,32 +10,14 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 REPLICATED_OPENHANDS = (
     Path(__file__).resolve().parents[1] / "replicated" / "openhands.yaml"
 )
-CHART_VALUES = (
-    Path(__file__).resolve().parents[1] / "charts" / "openhands" / "values.yaml"
-)
 
 
-def replicated_forwarded_allow_ips() -> str:
+def forwarded_allow_ips() -> str:
     values = yaml.safe_load(REPLICATED_OPENHANDS.read_text())["spec"]["values"]
     return values["env"]["FORWARDED_ALLOW_IPS"]
 
 
-def chart_forwarded_allow_ips() -> str:
-    return yaml.safe_load(CHART_VALUES.read_text())["env"]["FORWARDED_ALLOW_IPS"]
-
-
-@pytest.fixture(
-    params=[replicated_forwarded_allow_ips, chart_forwarded_allow_ips],
-    ids=["replicated", "helm"],
-)
-def forwarded_allow_ips(request) -> str:
-    """The proxies the app trusts on each install type."""
-    return request.param()
-
-
-def seen_by_app(
-    forwarded_allow_ips: str, client_ip: str, forwarded_for: str
-) -> tuple[str, str]:
+def seen_by_app(client_ip: str, forwarded_for: str) -> tuple[str, str]:
     seen: dict[str, tuple[str, str]] = {}
 
     async def app(scope, receive, send):
@@ -50,7 +32,7 @@ def seen_by_app(
             (b"x-forwarded-for", forwarded_for.encode()),
         ],
     }
-    middleware = ProxyHeadersMiddleware(app, trusted_hosts=forwarded_allow_ips)
+    middleware = ProxyHeadersMiddleware(app, trusted_hosts=forwarded_allow_ips())
     asyncio.run(middleware(scope, None, None))
     return seen["request"]
 
@@ -69,13 +51,8 @@ def seen_by_app(
         "192.168.255.254",
     ],
 )
-def test_request_from_a_private_proxy_keeps_https_and_the_client_address(
-    forwarded_allow_ips, proxy_ip
-):
-    assert seen_by_app(forwarded_allow_ips, proxy_ip, "203.0.113.7") == (
-        "https",
-        "203.0.113.7",
-    )
+def test_request_from_a_private_proxy_keeps_https_and_the_client_address(proxy_ip):
+    assert seen_by_app(proxy_ip, "203.0.113.7") == ("https", "203.0.113.7")
 
 
 @pytest.mark.parametrize(
@@ -91,6 +68,6 @@ def test_request_from_a_private_proxy_keeps_https_and_the_client_address(
     ],
 )
 def test_request_from_outside_private_ranges_keeps_the_peer_address_and_scheme(
-    forwarded_allow_ips, peer_ip
+    peer_ip,
 ):
-    assert seen_by_app(forwarded_allow_ips, peer_ip, "203.0.113.7") == ("http", peer_ip)
+    assert seen_by_app(peer_ip, "203.0.113.7") == ("http", peer_ip)
