@@ -154,6 +154,12 @@ spec:
       # value: the Enable Organization MCP Servers (beta) switch on Super
       # Admin > Instance Settings overrides it once a Super Admin has changed it.
       OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_ORG_MCP_SERVERS: 'repl{{ ConfigOptionEquals "org_mcp_servers_enabled" "1" }}'
+      # Repositories Super Admins may approve Agent Canvas Apps from
+      # (enterprise server/routes/org_canvas_apps.py). The server checks it at
+      # install and on every bundle load. Its own default is the same
+      # github.com/OpenHands/extensions; KOTS also falls back to that default
+      # when the field is cleared.
+      CANVAS_APPS_ALLOWED_SOURCES: 'repl{{ ConfigOption "canvas_apps_allowed_sources" }}'
       # Super-admin escape hatch (server/auth/constants.py:SUPER_ADMIN_EMAILS):
       # comma-separated emails that always hold the instance-level Super Admin
       # role, granted on every successful OAuth V2 login regardless of the

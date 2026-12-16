@@ -231,6 +231,7 @@ spec:
           # Agent Canvas
           agent_canvas_configuration:
             agent_canvas_enabled: repl{{ ConfigOption "agent_canvas_enabled" | mustToJson }}
+            canvas_apps_allowed_sources: repl{{ ConfigOption "canvas_apps_allowed_sources" | mustToJson }}
           # Agent Features
           agent_features:
             agent_profiles_enabled: repl{{ ConfigOption "agent_profiles_enabled" | mustToJson }}
