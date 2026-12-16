@@ -18,6 +18,7 @@ These change what a user sees or can do. Each one is either fixed in Helm or giv
 | `ENABLE_INTEGRATED_IDP` | Compose uses the app's built-in password login. Helm uses Keycloak. | Production installs sign in through Keycloak for SSO. Compose uses a built-in login for one evaluator. |
 | `ENABLE_LEGACY_LITELLM` | Compose: each user brings an LLM key; no LiteLLM proxy. Helm: the LiteLLM proxy is on, with budgets. | Production installs use the LiteLLM proxy for managed models and budgets. Compose has each user bring a key. |
 | `RATE_LIMITING_ENABLED` | Compose turns rate limiting off. Helm leaves it on. | Production installs keep rate limiting on. Compose turns it off for one evaluator. |
+| `FORWARDED_ALLOW_IPS` | Compose trusts forwarded headers from the private ranges (`10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`). Helm trusts none, so behind an ingress controller the audit log and the per-IP rate limit see the controller's address. | The chart cannot know the ingress controller's addresses. The private ranges also cover sandbox pods, which could then forge the recorded address. Set `env.FORWARDED_ALLOW_IPS` to the controller's addresses. See "Client IP Addresses" in the chart README. |
 
 ## Not compared
 
