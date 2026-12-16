@@ -139,8 +139,13 @@ database:
 
 # Optional database target for heavy read-only queries. When every value here and
 # gcp.readDbInstance are empty, the service uses the primary database above.
+# If urlSecretName is set, the service uses AUTOMATION_READ_DB_URL in preference
+# to host/port/user/name/password fields. Inline readDatabase.url is rejected at
+# render time because database URLs commonly contain credentials.
 readDatabase:
   url: ""
+  urlSecretName: ""
+  urlSecretKey: "url"
   host: ""
   port: ""
   sslMode: ""
@@ -148,6 +153,10 @@ readDatabase:
   name: ""
   secretName: ""
   secretKey: "db-password"
+  # Run the post-migration grant backfill init container. Enable this only with
+  # an automation image that includes the read-database service code, and after
+  # the read role has been created out of band or via createDatabaseUser=true.
+  applyGrants: false
 
 # GCP Cloud SQL (leave empty for non-GCP)
 gcp:

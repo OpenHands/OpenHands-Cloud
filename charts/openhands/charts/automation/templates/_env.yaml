@@ -1,4 +1,10 @@
 {{- define "automation.env.defaults" }}
+{{- if and .Values.readDatabase.secretName (not .Values.readDatabase.user) }}
+{{- fail "automation.readDatabase.secretName requires automation.readDatabase.user so the read password is not paired with the primary database user" }}
+{{- end }}
+{{- if .Values.readDatabase.url }}
+{{- fail "automation.readDatabase.url is not rendered because database URLs often contain credentials; use automation.readDatabase.urlSecretName/urlSecretKey instead" }}
+{{- end }}
 # OpenHands API base URL (for dispatching sandbox runs)
 {{- if .Values.openhandsApiUrl }}
 - name: AUTOMATION_OPENHANDS_API_BASE_URL
@@ -39,9 +45,12 @@
 - name: AUTOMATION_GCP_REGION
   value: {{ .Values.gcp.region | quote }}
 {{- end }}
-{{- with .Values.readDatabase.url }}
+{{- if .Values.readDatabase.urlSecretName }}
 - name: AUTOMATION_READ_DB_URL
-  value: {{ tpl . $ | quote }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.readDatabase.urlSecretName }}
+      key: {{ .Values.readDatabase.urlSecretKey }}
 {{- end }}
 {{- with .Values.readDatabase.host }}
 - name: AUTOMATION_READ_DB_HOST

@@ -2,7 +2,7 @@ suite: read database env wiring
 templates:
   - templates/deployment.yaml
 tests:
-  - it: omits read database env vars by default
+  - it: omits read database env vars and grant init container by default
     asserts:
       - notContains:
           path: spec.template.spec.containers[0].env
@@ -14,16 +14,26 @@ tests:
           content:
             name: AUTOMATION_READ_DB_PASS
           any: true
+      - notContains:
+          path: spec.template.spec.initContainers
+          content:
+            name: grant-read-database-user
+          any: true
 
-  - it: wires a Cloud SQL read replica with separate read-only credentials
+  - it: wires every Cloud SQL read replica env var from its own value
     set:
-      gcp.project: staging-092324
+      gcp.project: primary-project
       gcp.region: us-central1
       gcp.readDbInstance: application-db-read-replica
+      gcp.readProject: replica-project
+      gcp.readRegion: us-east1
+      readDatabase.host: replica.example.internal
+      readDatabase.port: "6432"
+      readDatabase.sslMode: require
       readDatabase.user: automation_readonly_user
-      readDatabase.name: automations
+      readDatabase.name: automations_read
       readDatabase.secretName: automation-read-db-secret
-      readDatabase.secretKey: db-password
+      readDatabase.secretKey: read-password
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
@@ -33,13 +43,38 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
+            name: AUTOMATION_GCP_READ_PROJECT
+            value: replica-project
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_GCP_READ_REGION
+            value: us-east1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_READ_DB_HOST
+            value: replica.example.internal
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_READ_DB_PORT
+            value: "6432"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_READ_DB_SSL_MODE
+            value: require
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
             name: AUTOMATION_READ_DB_USER
             value: automation_readonly_user
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: AUTOMATION_READ_DB_NAME
-            value: automations
+            value: automations_read
       - contains:
           path: spec.template.spec.containers[0].env
           content:
@@ -47,7 +82,45 @@ tests:
             valueFrom:
               secretKeyRef:
                 name: automation-read-db-secret
-                key: db-password
+                key: read-password
+
+  - it: reads a full read database URL from a secret rather than an inline value
+    set:
+      readDatabase.urlSecretName: automation-read-db-url
+      readDatabase.urlSecretKey: database-url
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_READ_DB_URL
+            valueFrom:
+              secretKeyRef:
+                name: automation-read-db-url
+                key: database-url
+
+  - it: rejects an inline read database URL because it can expose credentials
+    set:
+      readDatabase.url: postgresql://readonly:secret@db.example/automations
+    asserts:
+      - failedTemplate:
+          errorPattern: automation.readDatabase.url is not rendered because database URLs often contain credentials
+
+  - it: rejects a read password without a read user
+    set:
+      readDatabase.secretName: automation-read-db-secret
+      readDatabase.secretKey: db-password
+    asserts:
+      - failedTemplate:
+          errorPattern: automation.readDatabase.secretName requires automation.readDatabase.user
+
+  - it: renders the post-migration grant init container only when explicitly enabled
+    set:
+      readDatabase.applyGrants: true
+      readDatabase.user: automation_readonly_user
+      readDatabase.name: automations
+      readDatabase.secretName: automation-read-db-secret
+      readDatabase.secretKey: db-password
+    asserts:
       - contains:
           path: spec.template.spec.initContainers
           content:
@@ -55,10 +128,33 @@ tests:
           any: true
       - matchRegex:
           path: spec.template.spec.initContainers[1].command[2]
+          pattern: GRANT CONNECT ON DATABASE
+      - matchRegex:
+          path: spec.template.spec.initContainers[1].command[2]
+          pattern: GRANT USAGE ON SCHEMA public
+      - matchRegex:
+          path: spec.template.spec.initContainers[1].command[2]
           pattern: GRANT SELECT ON ALL TABLES IN SCHEMA public
       - matchRegex:
           path: spec.template.spec.initContainers[1].command[2]
+          pattern: GRANT SELECT ON ALL SEQUENCES IN SCHEMA public
+      - matchRegex:
+          path: spec.template.spec.initContainers[1].command[2]
+          pattern: ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[1].command[2]
           pattern: ALTER DEFAULT PRIVILEGES FOR ROLE
+
+  - it: omits the post-migration grant init container when read user is the primary user
+    set:
+      readDatabase.applyGrants: true
+      readDatabase.user: automation_user
+    asserts:
+      - notContains:
+          path: spec.template.spec.initContainers
+          content:
+            name: grant-read-database-user
+          any: true
 
   - it: prepares read-only role when creating database users
     set:
@@ -87,4 +183,37 @@ tests:
           pattern: ALTER ROLE :"read_db_user" SET default_transaction_read_only = on
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
+          pattern: GRANT CONNECT ON DATABASE :"db_name" TO :"read_db_user"
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: GRANT USAGE ON SCHEMA public TO :"read_db_user"
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"read_db_user"
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO :"read_db_user"
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO :"read_db_user"
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
           pattern: ALTER DEFAULT PRIVILEGES FOR ROLE :"db_user"
+
+  - it: does not pass read-only role inputs to create-db-user when read user is the primary user
+    set:
+      database.createDatabaseUser: true
+      database.host: postgres.example
+      database.superuserSecretName: postgres-superuser
+      readDatabase.user: automation_user
+    asserts:
+      - notContains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: READ_DB_USER
+          any: true
+      - notContains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: READ_DB_PASSWORD
+          any: true
