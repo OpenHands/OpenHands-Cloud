@@ -156,6 +156,15 @@ env:
   EMAIL_CHANGE_ENABLED: "false"
   OH_WEB_CLIENT_EMAIL_CHANGE_ENABLED: "false"
   HIDE_PERSONAL_WORKSPACES: "true"
+  # Proxies whose X-Forwarded-For and X-Forwarded-Proto headers the app
+  # trusts. Unset by default: the app records the address that connects to it,
+  # which behind an ingress controller is the controller's. To record the
+  # caller's address in the audit log and the per-IP rate limit, set this to
+  # your ingress controller's addresses. Any workload in the range that can
+  # reach the app directly can then choose the recorded address, so do not
+  # trust a range that sandbox pods share. See "Client IP Addresses" in the
+  # README.
+  # FORWARDED_ALLOW_IPS: "10.42.0.0/24"
   SANDBOX_REMOTE_RUNTIME_API_TIMEOUT: "60"
   # How the app addresses a sandbox. Must agree with the runtime-api's
   # RUNTIME_BASE_URL / RUNTIME_URL_SEPARATOR pair below, which is what names

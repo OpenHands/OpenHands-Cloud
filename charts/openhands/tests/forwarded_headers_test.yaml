@@ -1,0 +1,43 @@
+suite: Forwarded header trust
+templates:
+  - deployment.yaml
+  - integration-events-deployment.yaml
+  - mcp-events-deployment.yaml
+  - litellm-config-script.yaml
+tests:
+  - it: trusts no proxy unless the operator names one
+    asserts:
+      - template: deployment.yaml
+        notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FORWARDED_ALLOW_IPS}
+          any: true
+      - template: integration-events-deployment.yaml
+        notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FORWARDED_ALLOW_IPS}
+          any: true
+      - template: mcp-events-deployment.yaml
+        notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FORWARDED_ALLOW_IPS}
+          any: true
+  - it: passes the trusted proxies to every container that runs the app
+    set:
+      env.FORWARDED_ALLOW_IPS: 10.42.0.0/24
+    asserts:
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FORWARDED_ALLOW_IPS, value: 10.42.0.0/24}
+          count: 1
+      - template: integration-events-deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FORWARDED_ALLOW_IPS, value: 10.42.0.0/24}
+          count: 1
+      - template: mcp-events-deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FORWARDED_ALLOW_IPS, value: 10.42.0.0/24}
+          count: 1
