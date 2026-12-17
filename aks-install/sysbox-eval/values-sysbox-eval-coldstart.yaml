@@ -1,0 +1,29 @@
+# Evaluation only, opt-in. Raises the sandbox startup budgets so a launch that
+# waits for the autoscaler, the Sysbox install, the readiness label and the
+# image pull does not time out. Without it the first cold start errored at
+# +121s. Apply AFTER values-sysbox-eval.yaml:
+#   -f values-sysbox-eval.yaml -f values-sysbox-eval-coldstart.yaml
+# Remove this overlay to return to the 120s baseline. No credentials belong in
+# this file. The two $(...) values are Kubernetes env references, resolved in
+# the pod from the chart's own SANDBOX_API_KEY / SANDBOX_REMOTE_RUNTIME_API_URL
+# entries. The chart lists .Values.env after its defaults, so both are defined
+# before use.
+#
+# Verified against app 1.105.0 and runtime-api 0.20.0 (README.md, "Cold
+# launch"). Selecting an injector KIND replaces the injector and its settings
+# as a whole. That is why the API key and URL are bound explicitly here, so the
+# baseline values are kept.
+#
+# Keep the order: grace (600) < sandbox start (630) < conversation startup (660).
+# Each outer timer must outlast the inner one, so the most specific error is
+# reported.
+env:
+  OH_SANDBOX_KIND: RemoteSandboxServiceInjector
+  OH_SANDBOX_API_KEY: "$(SANDBOX_API_KEY)"
+  OH_SANDBOX_API_URL: "$(SANDBOX_REMOTE_RUNTIME_API_URL)"
+  OH_SANDBOX_START_SANDBOX_TIMEOUT: "630"
+  OH_APP_CONVERSATION_KIND: LiveStatusAppConversationServiceInjector
+  OH_APP_CONVERSATION_SANDBOX_STARTUP_TIMEOUT: "660"
+runtime-api:
+  env:
+    STARTUP_GRACE_PERIOD: "600"
