@@ -1,0 +1,101 @@
+suite: sandbox pod DNS env
+templates:
+  - templates/deployment.yaml
+  - templates/warm-runtimes-cronjob.yaml
+tests:
+  - it: renders no DNS env by default
+    template: templates/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_DNS_POLICY
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_DNS_CONFIG
+          any: true
+
+  - it: renders policy and config as JSON, with option values as strings
+    template: templates/deployment.yaml
+    set:
+      sandboxDns:
+        policy: None
+        config:
+          nameservers: [10.0.0.53]
+          searches: [openhands.svc.cluster.local, svc.cluster.local]
+          options:
+            - name: ndots
+              value: 5
+            - name: edns0
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_DNS_POLICY
+            value: None
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_DNS_CONFIG
+            value: '{"nameservers":["10.0.0.53"],"options":[{"name":"ndots","value":"5"},{"name":"edns0"}],"searches":["openhands.svc.cluster.local","svc.cluster.local"]}'
+
+  - it: renders config without policy
+    template: templates/deployment.yaml
+    set:
+      sandboxDns:
+        config:
+          searches: [corp.example.com]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_DNS_CONFIG
+            value: '{"searches":["corp.example.com"]}'
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_DNS_POLICY
+          any: true
+
+  - it: an explicit env value wins over the structured value
+    template: templates/deployment.yaml
+    set:
+      sandboxDns:
+        policy: None
+        config:
+          nameservers: [10.0.0.53]
+      env:
+        RUNTIME_POD_DNS_CONFIG: '{"nameservers":["10.0.0.54"]}'
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_DNS_CONFIG
+            value: '{"nameservers":["10.0.0.54"]}'
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_DNS_CONFIG
+            value: '{"nameservers":["10.0.0.53"]}'
+
+  - it: the warm pool job gets the same DNS env
+    template: templates/warm-runtimes-cronjob.yaml
+    set:
+      warmRuntimes.enabled: true
+      sandboxDns:
+        policy: None
+        config:
+          nameservers: [10.0.0.53]
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_DNS_POLICY
+            value: None
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_DNS_CONFIG
+            value: '{"nameservers":["10.0.0.53"]}'

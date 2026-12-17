@@ -27,6 +27,26 @@
   value: {{ $strings | toJson | quote }}
 {{- end }}
 {{- end }}
+{{- with .Values.sandboxDns }}
+{{- if and .policy (not (hasKey $.Values.env "RUNTIME_POD_DNS_POLICY")) }}
+- name: RUNTIME_POD_DNS_POLICY
+  value: {{ .policy | quote }}
+{{- end }}
+{{- if and .config (not (hasKey $.Values.env "RUNTIME_POD_DNS_CONFIG")) }}
+{{- $config := omit .config "options" }}
+{{- with .config.options }}
+{{- $options := list }}
+{{- range . }}
+{{- $option := dict "name" .name }}
+{{- if not (kindIs "invalid" .value) }}{{- $_ := set $option "value" (toString .value) }}{{- end }}
+{{- $options = append $options $option }}
+{{- end }}
+{{- $_ := set $config "options" $options }}
+{{- end }}
+- name: RUNTIME_POD_DNS_CONFIG
+  value: {{ $config | toJson | quote }}
+{{- end }}
+{{- end }}
 {{- if and .Values.podIdentity.enabled (not (hasKey .Values.env "POD_IDENTITY_ENABLED")) }}
 - name: POD_IDENTITY_ENABLED
   value: "true"
