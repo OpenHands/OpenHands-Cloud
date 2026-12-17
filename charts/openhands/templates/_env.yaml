@@ -858,7 +858,7 @@ the app UI and webhook users are matched by email. */}}
   (e.g., comment removal, quote style changes). This is cosmetic only
   and does not affect Kubernetes behavior.
 */}}
-{{- define "openhands.env" }}
+{{- define "openhands.appServerEnv" }}
 {{- $defaults := include "openhands.env.defaults" . | fromYamlArray }}
 {{- /*
     Effective env-var overrides. Start from .Values.env, then fold the
@@ -917,3 +917,14 @@ the app UI and webhook users are matched by email. */}}
 {{- end }}
 {{- $filtered | toYaml }}
 {{- end }}
+
+{{/* Most workloads use the common app settings without the Automation service credential. */}}
+{{- define "openhands.env" -}}
+{{- $out := list -}}
+{{- range $entry := include "openhands.appServerEnv" . | fromYamlArray -}}
+{{- if ne (get $entry "name") "AUTOMATIONS_SERVICE_KEY" -}}
+{{- $out = append $out $entry -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $out -}}
+{{- end -}}

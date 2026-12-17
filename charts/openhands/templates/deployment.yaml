@@ -157,6 +157,6 @@ spec:
             mountPath: /app/user-waitlist
           {{- end }}
         env:
-        {{- include "openhands.env" . | nindent 8 }}
+        {{- include "openhands.appServerEnv" . | nindent 8 }}
         {{- include "openhands.caBundle.env" . | nindent 8 }}
 {{- end }}

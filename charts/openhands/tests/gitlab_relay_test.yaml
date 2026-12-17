@@ -23,6 +23,27 @@ set:
   runtime-api.podIdentity.enabled: true
   runtime-api.env.ADDITIONAL_CONFIGMAPS: openhands-ca-bundle:/etc/openhands/ca-bundle
 tests:
+  - it: renders a GitHub-only relay and carries its effective settings
+    template: gitlab-relay-deployment.yaml
+    set:
+      gitlab.enabled: false
+      env.GITHUB_BROKER_ENABLED: "true"
+      env.GITHUB_BROKER_ORG_IDS: 0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c
+      global.gitlabRelay.inheritedEnv: [LOG_JSON]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITHUB_BROKER_ENABLED
+            value: "true"
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITHUB_BROKER_ORG_IDS
+            value: 0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c
+          count: 1
+
   - it: leaves egress forwarding unconfigured by default
     template: gitlab-relay-deployment.yaml
     asserts:
@@ -738,7 +759,7 @@ tests:
       gitlab.enabled: false
     asserts:
       - failedTemplate:
-          errorPattern: "requires gitlab.enabled=true"
+          errorPattern: "requires GitLab or an enabled GitHub broker"
 
   - it: rejects the relay when sandboxes run in another cluster
     template: validations.yaml

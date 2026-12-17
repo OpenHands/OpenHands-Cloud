@@ -1866,7 +1866,7 @@ global:
   #
   # Requires an Enterprise image and a runtime-api image that ship the relay
   # and pod identity: set image.tag and runtime-api.image.tag to those
-  # releases explicitly. Also requires gitlab.enabled, runtime-api in this
+  # releases explicitly. Requires GitLab or a GitHub broker and runtime-api in this
   # cluster with runtime-api.podIdentity.enabled, and a CA the sandbox trusts
   # for the listener certificate (see examples/gitlab-relay.yaml).
   #

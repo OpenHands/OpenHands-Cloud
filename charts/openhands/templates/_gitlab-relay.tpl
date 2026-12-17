@@ -79,6 +79,9 @@ render fails if an override turned it into a plain value.
 {{- define "openhands.gitlabRelay.env" -}}
 {{- $relay := include "openhands.gitlabRelay.values" . | fromYaml -}}
 {{- $keep := dict "SANDBOX_REMOTE_RUNTIME_API_URL" true "SANDBOX_API_KEY" true "RUNTIME" true "ENABLE_OAUTH_V2_LOGIN" true "OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_OAUTH_V2_LOGIN" true -}}
+{{- range $key := list "GITHUB_BROKER_ENABLED" "GITHUB_BROKER_ORG_IDS" "GITHUB_INTERACTIVE_BROKER_ENABLED" "GITHUB_INTERACTIVE_BROKER_ORG_IDS" "GITHUB_INTERACTIVE_BROKER_APP_ID" "GITHUB_INTERACTIVE_BROKER_PROVIDER_ID" -}}
+{{- $_ := set $keep $key true -}}
+{{- end -}}
 {{- range $relay.inheritedEnv -}}
 {{- $_ := set $keep (toString .) true -}}
 {{- end -}}
@@ -109,9 +112,6 @@ message, so a half-configured relay never reaches the cluster.
 {{- if not .Values.enabled -}}
 {{- fail "global.gitlabRelay.enabled requires enabled=true: the relay runs from the Enterprise server image this release deploys." -}}
 {{- end -}}
-{{- if not .Values.gitlab.enabled -}}
-{{- fail "global.gitlabRelay.enabled requires gitlab.enabled=true." -}}
-{{- end -}}
 {{- if not (and $runtimeApi.enabled $runtimeApi.runtimeInSameCluster) -}}
 {{- fail "global.gitlabRelay.enabled requires runtime-api.enabled=true and runtime-api.runtimeInSameCluster=true: sandboxes must run in this cluster to reach the relay's ClusterIP Service directly." -}}
 {{- end -}}
@@ -123,6 +123,16 @@ filtered from), so .Values.env site overrides are what gets validated.
 {{- $appEnv := dict -}}
 {{- range $entry := include "openhands.env" . | fromYamlArray -}}
 {{- $_ := set $appEnv (get $entry "name") $entry -}}
+{{- end -}}
+{{- $githubBroker := false -}}
+{{- range $key := list "GITHUB_BROKER_ENABLED" "GITHUB_INTERACTIVE_BROKER_ENABLED" -}}
+{{- $entry := get $appEnv $key | default dict -}}
+{{- if and (not (hasKey $entry "valueFrom")) (has (lower (toString (get $entry "value"))) (list "true" "1")) -}}
+{{- $githubBroker = true -}}
+{{- end -}}
+{{- end -}}
+{{- if not (or .Values.gitlab.enabled $githubBroker) -}}
+{{- fail "global.gitlabRelay.enabled requires GitLab or an enabled GitHub broker." -}}
 {{- end -}}
 {{- $runtimeEntry := get $appEnv "RUNTIME" | default dict -}}
 {{- if or (hasKey $runtimeEntry "valueFrom") (ne (toString (get $runtimeEntry "value")) "remote") -}}
