@@ -268,10 +268,12 @@ def test_development_sender_docs_match_live_app_and_environment() -> None:
         (0, 0, [], 0),
         (1, 0, [5], 0),
         (3, 4, [9, 14, 24], 0),
+        (3, 20, [7, 19, 40], 0),
         (4, 0, [5, 10, 20], 23),
+        ("package", 0, [], 17),
     ],
 )
-def test_release_retries_only_push(failures, random_value, delays, exit_code):
+def test_release_retries_only_push(tmp_path, failures, random_value, delays, exit_code):
     job = load_workflow()["jobs"]["publish"]
     step = step_by_name(job, "Publish release chart to GHCR")
     # Unsetting Bash's special RANDOM variable lets us supply predictable jitter.
@@ -279,9 +281,19 @@ def test_release_retries_only_push(failures, random_value, delays, exit_code):
         unset RANDOM
         RANDOM=$JITTER
         pushes=0
+        mktemp() {
+            mkdir "$TMPDIR/registry"
+            echo "$TMPDIR/registry"
+        }
         helm() {
             echo "helm $*"
-            if [[ $1 == push ]]; then
+            if [[ $1 == registry ]]; then
+                [[ $(cat) == fake ]] || return 15
+                [[ $HELM_REGISTRY_CONFIG == "$TMPDIR/registry/config.json" ]] || return 16
+                touch "$HELM_REGISTRY_CONFIG"
+            elif [[ $1 == package && $FAILURES == package ]]; then
+                return 17
+            elif [[ $1 == push ]]; then
                 pushes=$((pushes + 1))
                 if (( pushes <= FAILURES )); then return 23; fi
             fi
@@ -291,6 +303,7 @@ def test_release_retries_only_push(failures, random_value, delays, exit_code):
     result = subprocess.run(
         ["bash", "-eo", "pipefail", "-c", stubs + step["run"]],
         env=os.environ | {
+            "TMPDIR": str(tmp_path),
             "GITHUB_ACTOR": "bot",
             "GH_TOKEN": "fake",
             "GITHUB_REPOSITORY_OWNER": "OpenHands",
@@ -302,15 +315,18 @@ def test_release_retries_only_push(failures, random_value, delays, exit_code):
         },
         capture_output=True,
         text=True,
+        timeout=10,
     )
     assert result.returncode == exit_code, result.stderr
+    assert not (tmp_path / "registry").exists()
     push = "helm push openhands-0.138.0.tgz oci://ghcr.io/openhands/helm-charts"
     expected = [
         "helm registry login ghcr.io --username bot --password-stdin",
         "helm dependency update charts/openhands",
         "helm package charts/openhands --version 0.138.0",
-        push,
     ]
+    if failures != "package":
+        expected.append(push)
     for delay in delays:
         expected.extend([f"sleep {delay}", push])
     assert [
