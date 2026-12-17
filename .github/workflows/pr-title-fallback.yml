@@ -1,0 +1,60 @@
+name: pr-title-fallback
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: pr-title / Lint PR title (conventional)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate PR title
+        shell: bash
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          title = os.environ.get('PR_TITLE', '')
+          allowed = {
+              'feat',
+              'fix',
+              'perf',
+              'docs',
+              'chore',
+              'build',
+              'ci',
+              'refactor',
+              'style',
+              'test',
+              'revert',
+          }
+          match = re.match(r'^(\w+)(?:\([^)]*\))?(!)?:', title)
+          if not match:
+              print(f'PR title not conventional: {title!r}', file=sys.stderr)
+              sys.exit(1)
+          pr_type = match.group(1).lower()
+          if pr_type not in allowed:
+              print(f'Unknown conventional PR title type: {pr_type!r}', file=sys.stderr)
+              sys.exit(1)
+          print(f'PR title type is {pr_type!r}.')
+
+          PY
+
+  label:
+    name: pr-title / Apply conventional-type label
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fallback label check
+        shell: bash
+        run: |
+          echo "The pull_request_target pr workflow owns label updates."
+          echo "This pull_request fallback emits the required check when that workflow cannot start."
