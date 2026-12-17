@@ -40,6 +40,7 @@ documents = {
     'automation-git-sync-secret': {'git-sync-secret': secrets.token_hex(32)},
     'jwt-secret': {'jwt-secret': secrets.token_hex(32)},
     'keycloak-admin': {'admin-password': secrets.token_hex(32)},
+    'laminar-oidc': {'client-secret': secrets.token_urlsafe(48)},
     'keycloak-realm': {'realm-name': 'allhands', 'server-url': 'http://keycloak',
                        'client-id': 'allhands', 'client-secret': secrets.token_hex(32),
                        'smtp-password': ''},

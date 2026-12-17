@@ -19,7 +19,7 @@ spec:
         app.kubernetes.io/component: server
         app: openhands
       annotations:
-        {{- if (include "openhands.keycloakProvisionRealm" .) }}
+        {{- if (include "openhands.keycloakConfigureClients" .) }}
         checksum/keycloak-config: {{ include (print $.Template.BasePath "/keycloak-config-script.yaml") . | sha256sum }}
         checksum/keycloak-realm-template: {{ include (print $.Template.BasePath "/keycloak-realm-template.yaml") . | sha256sum }}
         {{- end }}
@@ -54,7 +54,7 @@ spec:
           configMap:
             name: user-waitlist
         {{- end }}
-        {{- if (include "openhands.keycloakProvisionRealm" .) }}
+        {{- if (include "openhands.keycloakConfigureClients" .) }}
         - name: keycloak-config-script
           configMap:
             name: keycloak-config-script
@@ -69,12 +69,21 @@ spec:
             defaultMode: 0755
       initContainers:
       {{- include "openhands.dbInitContainers" . | nindent 6 }}
-      {{- if (include "openhands.keycloakProvisionRealm" .) }}
+      {{- if (include "openhands.keycloakConfigureClients" .) }}
       - name: keycloak-config
         imagePullPolicy: Always
         image: '{{.Values.image.repository}}:{{.Values.image.tag | default .Chart.AppVersion }}'
         env:
         {{- include "openhands.env" . | nindent 8 }}
+        - name: KEYCLOAK_CLIENTS_ONLY
+          value: {{ if include "openhands.keycloakProvisionRealm" . }}"false"{{ else }}"true"{{ end }}
+        {{- if .Values.laminar.enabled }}
+        - name: LAMINAR_OIDC_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: laminar-oidc
+              key: client-secret
+        {{- end }}
         - name: KEYCLOAK_ADMIN_UI_PASSWORD
           valueFrom:
             secretKeyRef:

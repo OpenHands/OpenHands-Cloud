@@ -1,0 +1,10 @@
+{{- with .Values.config.laminar_oidc_client_secret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: laminar-oidc
+  namespace: {{ $.Release.Namespace }}
+type: Opaque
+data:
+  client-secret: {{ . | b64enc | quote }}
+{{- end }}
