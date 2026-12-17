@@ -1876,7 +1876,7 @@ spec:
         # which have their own defaults below.
         - name: automations_read_db_host
           title: Automations Read Replica Host
-          help_text: Hostname of a read replica of the external PostgreSQL server. Leave blank, the default, to run all Automations queries on the primary.
+          help_text: Hostname of a read replica of the external PostgreSQL server. Available only with External PostgreSQL; the embedded PostgreSQL has no replica. Leave blank, the default, to run all Automations queries on the primary.
           type: text
           default: ""
           when: 'repl{{ and (ConfigOptionEquals "automations_enabled" "1") (ConfigOptionEquals "postgres_type" "external_postgres") }}'
