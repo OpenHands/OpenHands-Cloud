@@ -1,4 +1,4 @@
-# Evaluation only, opt-in. Raises the sandbox startup budgets so a launch that
+# Optional cold-start values for Sysbox on AKS. Raises the sandbox startup budgets so a launch that
 # waits for the autoscaler, the Sysbox install, the readiness label and the
 # image pull does not time out. Without it the first cold start errored at
 # +121s. Apply AFTER values-sysbox-eval.yaml:

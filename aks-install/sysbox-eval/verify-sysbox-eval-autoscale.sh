@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Evaluation only. READ-ONLY. Checks that an existing Sysbox eval pool is in
+# Read-only check that an existing AKS Sysbox pool is in
 # the one autoscaled shape that has been observed to work: a seeded,
 # steady-state pool with at least one verified node and a finite max-count.
 # The RuntimeClass readiness-label gate must still be intact. It changes

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Evaluation only. Runs unprivileged with a projected API token. The
+# AKS Sysbox node checks. Runs unprivileged with a projected API token. The
 # ValidatingAdmissionPolicies in installer.yaml confine what each identity may
 # change.
 #
