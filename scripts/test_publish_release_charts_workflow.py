@@ -7,6 +7,7 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
 from ruamel.yaml import YAML
 
 
@@ -23,10 +24,6 @@ TOKEN_ACTION = (
 )
 CHECKOUT_ACTION = "actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5"
 HELM_ACTION = "azure/setup-helm@5119fcb9089d432beecbf79bb2c7915207344b78"
-PUBLISH_ACTION = (
-    "appany/helm-oci-chart-releaser@"
-    "dd0551c15abe174eb57824ecde62e976091094da"
-)
 
 
 def workflow_text() -> str:
@@ -235,7 +232,6 @@ def test_chart_publish_supply_chain_uses_immutable_action_revisions() -> None:
 
     assert CHECKOUT_ACTION in actions
     assert HELM_ACTION in actions
-    assert PUBLISH_ACTION in actions
     assert all(
         re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", action) for action in all_actions
     )
@@ -264,3 +260,59 @@ def test_development_sender_docs_match_live_app_and_environment() -> None:
     app_docs = APP_DOCS.read_text(encoding="utf-8")
     assert "--app-name dev-chart-bump-dispatcher" in app_docs
     assert "saas-deploy-dev-chart-dispatcher-openhands" not in app_docs
+
+
+@pytest.mark.parametrize(
+    ("failures", "random_value", "delays", "exit_code"),
+    [
+        (0, 0, [], 0),
+        (1, 0, [5], 0),
+        (3, 4, [9, 14, 24], 0),
+        (4, 0, [5, 10, 20], 23),
+    ],
+)
+def test_release_retries_only_push(failures, random_value, delays, exit_code):
+    job = load_workflow()["jobs"]["publish"]
+    step = step_by_name(job, "Publish release chart to GHCR")
+    # Unsetting Bash's special RANDOM variable lets us supply predictable jitter.
+    stubs = """
+        unset RANDOM
+        RANDOM=$JITTER
+        pushes=0
+        helm() {
+            echo "helm $*"
+            if [[ $1 == push ]]; then
+                pushes=$((pushes + 1))
+                if (( pushes <= FAILURES )); then return 23; fi
+            fi
+        }
+        sleep() { echo "sleep $1"; }
+    """
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", stubs + step["run"]],
+        env=os.environ | {
+            "GITHUB_ACTOR": "bot",
+            "GH_TOKEN": "fake",
+            "GITHUB_REPOSITORY_OWNER": "OpenHands",
+            "CHART_PATH": "charts/openhands",
+            "COMPONENT": "openhands",
+            "VERSION": "0.138.0",
+            "FAILURES": str(failures),
+            "JITTER": str(random_value),
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == exit_code, result.stderr
+    push = "helm push openhands-0.138.0.tgz oci://ghcr.io/openhands/helm-charts"
+    expected = [
+        "helm registry login ghcr.io --username bot --password-stdin",
+        "helm dependency update charts/openhands",
+        "helm package charts/openhands --version 0.138.0",
+        push,
+    ]
+    for delay in delays:
+        expected.extend([f"sleep {delay}", push])
+    assert [
+        line for line in result.stdout.splitlines() if not line.startswith("::warning::")
+    ] == expected

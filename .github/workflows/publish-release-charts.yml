@@ -64,23 +64,39 @@ jobs:
         with:
           version: 'v3.18.4'
 
-      - name: Lowercase registry owner
-        id: owner
+      - name: Publish release chart to GHCR
+        shell: bash
+        env:
+          CHART_PATH: ${{ steps.parse.outputs.path }}
+          COMPONENT: ${{ steps.parse.outputs.component }}
+          VERSION: ${{ steps.parse.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          REPO_OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          echo "repo_owner=${REPO_OWNER}" >> "$GITHUB_OUTPUT"
+          # Keep registry credentials local to this step.
+          config_dir=$(mktemp -d)
+          trap 'rm -rf "$config_dir"' EXIT
+          export HELM_REGISTRY_CONFIG="$config_dir/config.json"
+          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          helm dependency update "$CHART_PATH"
+          helm package "$CHART_PATH" --version "$VERSION"
 
-      - name: Publish ${{ steps.parse.outputs.component }} chart to GHCR
-        uses: appany/helm-oci-chart-releaser@dd0551c15abe174eb57824ecde62e976091094da # v0.4.2
-        with:
-          name: ${{ steps.parse.outputs.component }}
-          repository: helm-charts
-          path: ${{ steps.parse.outputs.path }}
-          registry: ghcr.io/${{ steps.owner.outputs.repo_owner }}
-          registry_username: ${{ github.actor }}
-          registry_password: ${{ secrets.GITHUB_TOKEN }}
-          update_dependencies: 'true'
-          tag: ${{ steps.parse.outputs.version }}
+          # Retry only the upload, with equal jitter to spread concurrent releases.
+          owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          destination="oci://ghcr.io/$owner/helm-charts"
+          for attempt in 1 2 3 4; do
+            if helm push "$COMPONENT-$VERSION.tgz" "$destination"; then
+              exit 0
+            else
+              status=$?
+            fi
+            if (( attempt == 4 )); then
+              exit "$status"
+            fi
+            base=$((5 * 2 ** (attempt - 1)))
+            delay=$((base + RANDOM % (base + 1)))
+            echo "::warning::Helm push attempt $attempt/4 failed. Retrying in ${delay}s."
+            sleep "$delay"
+          done
 
   dispatch-staging-chart-bump:
     name: Dispatch staging chart bump
