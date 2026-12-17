@@ -155,6 +155,18 @@ filtered from), so .Values.env site overrides are what gets validated.
 {{- /* Listener host, port and TLS files come from chart wiring only, so the
        probes, Service and NetworkPolicies cannot drift from them. */ -}}
 {{- $siteEnv := .Values.env | default dict -}}
+{{- range $key := list "GIT_EGRESS_PROXY_URL" "GIT_EGRESS_PROXY_CA_BUNDLE" -}}
+{{- if hasKey $appEnv $key -}}
+{{- fail (printf "%s is configured on the app. Configure the Git egress proxy only through global.gitlabRelay.gitEgressProxy." $key) -}}
+{{- end -}}
+{{- end -}}
+{{- $gitEgressProxy := $relay.gitEgressProxy | default dict -}}
+{{- if and $gitEgressProxy.existingCASecret (not $gitEgressProxy.url) -}}
+{{- fail "global.gitlabRelay.gitEgressProxy.existingCASecret requires global.gitlabRelay.gitEgressProxy.url." -}}
+{{- end -}}
+{{- if and $gitEgressProxy.url (not (regexMatch "^http://([a-zA-Z0-9.-]+|\\[[a-fA-F0-9:]+\\]):[0-9]{1,5}/?$" $gitEgressProxy.url)) -}}
+{{- fail "global.gitlabRelay.gitEgressProxy.url must be an HTTP CONNECT endpoint with an explicit port and no credentials, path, query, or fragment." -}}
+{{- end -}}
 {{- range $key := include "openhands.gitlabRelay.listenerEnvNames" . | fromYamlArray -}}
 {{- if hasKey $siteEnv $key -}}
 {{- fail (printf "env.%s is set, but the chart owns the GitLab relay listener settings (GITLAB_RELAY_LISTEN_HOST, GITLAB_RELAY_LISTEN_PORT, GITLAB_RELAY_TLS_CERT_FILE, GITLAB_RELAY_TLS_KEY_FILE) and keeps them in step with the container port, probes, Service and NetworkPolicies. Remove it from env; the certificate and key come from global.gitlabRelay.tls.existingSecret." $key) -}}

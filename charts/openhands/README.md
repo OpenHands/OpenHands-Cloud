@@ -174,6 +174,16 @@ with `python -m server.gitlab_relay`. Sandboxes reach it directly over TLS
 through a ClusterIP Service on port 443, so the relay sees each sandbox's own
 pod IP. No Ingress routes to it. See `examples/gitlab-relay.yaml`.
 
+For Enterprise images that support Git HTTPS forwarding, set
+`global.gitlabRelay.gitEgressProxy.url` to an operator-managed HTTP CONNECT
+endpoint such as `http://git-egress.example.internal:8080`. Only the relay
+receives this setting. Keep the service reachable only from trusted workloads
+and allow only approved Git hosts. TLS-intercepting proxies require
+`global.gitlabRelay.gitEgressProxy.existingCASecret`, an existing Secret with a
+`ca.crt` verification bundle. The relay mounts that file read-only. Restart the
+relay after rotating the bundle. An empty URL leaves existing deployments on
+their current forwarding path.
+
 What the chart renders:
 
 - The relay Deployment. It terminates TLS with an existing `kubernetes.io/tls`

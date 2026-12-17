@@ -277,6 +277,13 @@
               "type": "object",
               "properties": { "existingSecret": { "type": "string" } }
             },
+            "gitEgressProxy": {
+              "type": "object",
+              "properties": {
+                "url": { "type": "string" },
+                "existingCASecret": { "type": "string" }
+              }
+            },
             "enforcedOrgIds": {
               "type": "array",
               "items": {
