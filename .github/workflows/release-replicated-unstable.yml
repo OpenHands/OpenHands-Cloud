@@ -33,7 +33,7 @@ jobs:
           version: 'v3.18.4'
 
       - name: Install yq
-        # Docker actions are pulled before steps run, outside our retry loop.
+        # GitHub pulls Docker actions before any step can retry the pull.
         run: |
           if ! yq --version | grep -Fq 'github.com/mikefarah/yq/) version v4.'; then
             python3 scripts/install_yq.py

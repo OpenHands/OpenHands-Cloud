@@ -45,7 +45,7 @@ def download():
                 if not throttled and error.code not in (408, 429, 500, 502, 503, 504):
                     raise
             delay = retry_delay(headers, attempt)
-            if delay > 120:  # Fail instead of retrying before a long server reset.
+            if delay > 120:  # A shorter wait would violate the server’s retry window.
                 raise
             print(
                 f"::warning::yq download {attempt}/4 failed ({error}). Retrying in {delay:g}s.",
