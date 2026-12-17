@@ -72,7 +72,6 @@ jobs:
           VERSION: ${{ steps.parse.outputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Keep registry credentials local to this step.
           config_dir=$(mktemp -d)
           trap 'rm -rf "$config_dir"' EXIT
           export HELM_REGISTRY_CONFIG="$config_dir/config.json"
@@ -80,7 +79,6 @@ jobs:
           helm dependency update "$CHART_PATH"
           helm package "$CHART_PATH" --version "$VERSION"
 
-          # Retry only the upload, with equal jitter to spread concurrent releases.
           owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
           destination="oci://ghcr.io/$owner/helm-charts"
           for attempt in 1 2 3 4; do
@@ -93,6 +91,7 @@ jobs:
               exit "$status"
             fi
             base=$((5 * 2 ** (attempt - 1)))
+            # Jitter keeps concurrent releases from retrying in lockstep.
             delay=$((base + RANDOM % (base + 1)))
             echo "::warning::Helm push attempt $attempt/4 failed. Retrying in ${delay}s."
             sleep "$delay"

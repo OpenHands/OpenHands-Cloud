@@ -276,8 +276,8 @@ def test_development_sender_docs_match_live_app_and_environment() -> None:
 def test_release_retries_only_push(tmp_path, failures, random_value, delays, exit_code):
     job = load_workflow()["jobs"]["publish"]
     step = step_by_name(job, "Publish release chart to GHCR")
-    # Unsetting Bash's special RANDOM variable lets us supply predictable jitter.
     stubs = """
+        # Without unset, Bash treats the test value as a seed.
         unset RANDOM
         RANDOM=$JITTER
         pushes=0
