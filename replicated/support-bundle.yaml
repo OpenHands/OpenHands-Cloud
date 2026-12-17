@@ -116,6 +116,7 @@ spec:
             jira_data_center_link_method: repl{{ ConfigOption "jira_data_center_link_method" | mustToJson }}
             jira_data_center_base_url: repl{{ ConfigOption "jira_data_center_base_url" | mustToJson }}
             jira_data_center_client_id: repl{{ ConfigOption "jira_data_center_client_id" | mustToJson }}
+            jira_data_center_email_domain_aliases: repl{{ ConfigOption "jira_data_center_email_domain_aliases" | mustToJson }}
           # Jira Cloud Integration
           jira_cloud_integration:
             jira_cloud_enabled: repl{{ ConfigOption "jira_cloud_enabled" | mustToJson }}
