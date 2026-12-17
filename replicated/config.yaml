@@ -827,6 +827,11 @@ spec:
           type: password
           hidden: true
           value: '{{repl RandomString 32}}'
+        - name: laminar_oidc_client_secret
+          title: Analytics sign-in client secret
+          type: password
+          hidden: true
+          value: '{{repl RandomString 48}}'
         - name: litellm_api_key
           title: LiteLLM API Key
           help_text: API key for LiteLLM service

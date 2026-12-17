@@ -1,0 +1,328 @@
+# Evaluation only, OPT-IN: zero-node bootstrap for the Sysbox eval pool (see
+# README.md, "Scale from zero (opt-in bootstrap)"). Apply after installer.yaml.
+# Without this file nothing here exists and behaviour is unchanged.
+#
+# Why: the sysbox-runc RuntimeClass selects the dynamic readiness label, which
+# no node template carries. With zero eval nodes the cluster autoscaler
+# therefore never scales the pool for a sandbox (observed: pending > 4 min). A
+# plain runc pod that selects only the pool's durable labels and tolerates its
+# dedicated taint does trigger the native 0 -> 1 scale-up (observed). The
+# bootstrap (node-gate.sh bootstrap) keeps at most ONE such pause pod while
+# Sysbox demand is pending and no eval node exists. It deletes the pod once a
+# node is verified. The readiness label, its receipt, the Lease and the
+# RuntimeClass are unchanged, and the bootstrap cannot write any of them.
+#
+# Its identity can read pending pods in openhands-runtimes, get the installer
+# DaemonSet, and list/create/delete pods only in openhands-sysbox-capacity.
+# Pod Security "restricted", a quota and the policy below confine what it can
+# create there. It has no access to Nodes and no access to Azure.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openhands-sysbox-capacity
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+# Hard bound, independent of the reconciler: one reservation (plus one that
+# is still terminating) and tiny requests.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: sysbox-capacity-bound
+  namespace: openhands-sysbox-capacity
+spec:
+  hard:
+    pods: "2"
+    requests.cpu: 20m
+    requests.memory: 32Mi
+    limits.cpu: 20m
+    limits.memory: 32Mi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sysbox-capacity-bootstrap
+  namespace: openhands-sysbox-eval
+automountServiceAccountToken: false
+---
+# Demand: read pending sandbox pods. Read-only; sandbox pods are never changed.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sysbox-capacity-bootstrap-demand
+  namespace: openhands-runtimes
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sysbox-capacity-bootstrap-demand
+  namespace: openhands-runtimes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sysbox-capacity-bootstrap-demand
+subjects:
+  - kind: ServiceAccount
+    name: sysbox-capacity-bootstrap
+    namespace: openhands-sysbox-eval
+---
+# Pool state without Node access: the installer DaemonSet's status.
+# desiredNumberScheduled 0 means no eval node exists (verified or not, so a
+# rebooting or unverified node never causes extra demand); numberReady >= 1
+# means a node is verified and labelled.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sysbox-capacity-bootstrap-installer
+  namespace: openhands-sysbox-eval
+rules:
+  - apiGroups: [apps]
+    resources: [daemonsets]
+    resourceNames: [sysbox-aks-eval]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sysbox-capacity-bootstrap-installer
+  namespace: openhands-sysbox-eval
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sysbox-capacity-bootstrap-installer
+subjects:
+  - kind: ServiceAccount
+    name: sysbox-capacity-bootstrap
+    namespace: openhands-sysbox-eval
+---
+# Its own reservation, in its own namespace only. No update or patch.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sysbox-capacity-bootstrap-reservations
+  namespace: openhands-sysbox-capacity
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sysbox-capacity-bootstrap-reservations
+  namespace: openhands-sysbox-capacity
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sysbox-capacity-bootstrap-reservations
+subjects:
+  - kind: ServiceAccount
+    name: sysbox-capacity-bootstrap
+    namespace: openhands-sysbox-eval
+---
+# The reservation's shape. Admission mutations are tolerated where they are
+# expected: DefaultTolerationSeconds adds the not-ready/unreachable NoExecute
+# tolerations, and Kubernetes adds node.kubernetes.io/memory-pressure
+# (operator Exists, effect NoSchedule) to every non-BestEffort pod (observed
+# in an admin server dry run of this exact pod on the evaluation cluster). A
+# default PriorityClass, defaulted fields or extra annotations and labels are
+# not constrained. Every rule has its own message,
+# so a denial (HTTP 422) names the rule; the bootstrap prints the full
+# response and checks the exact pod with a server dry run before it starts.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: openhands-sysbox-capacity-reservation
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: openhands-sysbox-capacity
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, DELETE]
+        resources: [pods]
+  matchConditions:
+    - name: bootstrap-identity
+      expression: request.userInfo.username == "system:serviceaccount:openhands-sysbox-eval:sysbox-capacity-bootstrap"
+  variables:
+    - name: pod
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: lbl
+      expression: "'openhands.dev/sysbox-capacity-reservation'"
+    - name: evalKey
+      expression: "'openhands.dev/sysbox-eval'"
+    - name: poolKey
+      expression: "'kubernetes.azure.com/agentpool'"
+    - name: image
+      expression: "'mcr.microsoft.com/oss/kubernetes/pause:3.6'"
+    - name: create
+      expression: "request.operation == 'CREATE'"
+  validations:
+    - expression: >-
+        has(variables.pod.metadata.labels) && variables.lbl in variables.pod.metadata.labels &&
+        variables.pod.metadata.labels[variables.lbl] == 'true'
+      message: the bootstrap may only create or delete pods labelled as its reservation
+    - expression: "!variables.create || object.metadata.name == 'sysbox-capacity-bootstrap'"
+      message: the reservation must be named sysbox-capacity-bootstrap (one fixed name keeps it idempotent)
+    - expression: "!variables.create || !has(object.spec.runtimeClassName) || object.spec.runtimeClassName == ''"
+      message: the reservation must use the default runc runtime, never sysbox-runc
+    - expression: "!variables.create || !has(object.spec.nodeName) || object.spec.nodeName == ''"
+      message: the reservation may not bypass the scheduler (spec.nodeName)
+    - expression: >-
+        !variables.create || (has(object.spec.nodeSelector) &&
+          variables.evalKey in object.spec.nodeSelector && object.spec.nodeSelector[variables.evalKey] == 'true' &&
+          variables.poolKey in object.spec.nodeSelector &&
+          object.spec.nodeSelector.all(k, k == variables.evalKey || k == variables.poolKey) &&
+          !has(object.spec.affinity))
+      message: the reservation must select exactly the eval label and its agent pool, without affinity
+    - expression: >-
+        !variables.create || (has(object.spec.tolerations) &&
+          object.spec.tolerations.exists(t, has(t.key) && t.key == variables.evalKey) &&
+          object.spec.tolerations.all(t,
+            (has(t.key) && t.key == variables.evalKey && has(t.value) && t.value == 'true' &&
+             has(t.effect) && t.effect == 'NoSchedule') ||
+            (has(t.key) && t.key in ['node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable'] &&
+             has(t.effect) && t.effect == 'NoExecute') ||
+            (has(t.key) && t.key == 'node.kubernetes.io/memory-pressure' && has(t.operator) &&
+             t.operator == 'Exists' && has(t.effect) && t.effect == 'NoSchedule' &&
+             (!has(t.value) || t.value == ''))))
+      message: >-
+        the reservation may tolerate only the dedicated eval taint, plus the tolerations Kubernetes adds
+        itself (not-ready/unreachable NoExecute, memory-pressure Exists NoSchedule)
+    - expression: >-
+        !variables.create || (size(object.spec.containers) == 1 &&
+          object.spec.containers[0].image == variables.image &&
+          (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
+          (!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0))
+      message: the reservation must run exactly one pause container (the image pinned in this policy)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: openhands-sysbox-capacity-reservation
+spec:
+  policyName: openhands-sysbox-capacity-reservation
+  validationActions: [Deny]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sysbox-capacity-bootstrap
+  namespace: openhands-sysbox-eval
+  labels:
+    app.kubernetes.io/name: sysbox-capacity-bootstrap
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sysbox-capacity-bootstrap
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sysbox-capacity-bootstrap
+    spec:
+      serviceAccountName: sysbox-capacity-bootstrap
+      automountServiceAccountToken: false
+      # Never on an eval node: it must run while the pool has none.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: openhands.dev/sysbox-eval, operator: DoesNotExist}
+                  - {key: kubernetes.io/os, operator: In, values: [linux]}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          image: docker.io/alpine/k8s:1.36.6
+          command: [/bin/bash, /scripts/node-gate.sh, bootstrap]
+          env:
+            - name: EXPECTED_POOL
+              valueFrom:
+                configMapKeyRef:
+                  name: sysbox-aks-eval-target
+                  key: pool
+            - name: DEDICATED_TAINT_KEY
+              value: openhands.dev/sysbox-eval
+            - name: SANDBOX_NAMESPACE
+              value: openhands-runtimes
+            - name: CAPACITY_NAMESPACE
+              value: openhands-sysbox-capacity
+            - name: INSTALLER_NAMESPACE
+              value: openhands-sysbox-eval
+            - name: INSTALLER_DAEMONSET
+              value: sysbox-aks-eval
+            # Must equal the image pinned in the policy above.
+            - name: BOOTSTRAP_IMAGE
+              value: mcr.microsoft.com/oss/kubernetes/pause:3.6
+            - name: BOOTSTRAP_TTL_SECONDS
+              value: "900"
+            - name: BOOTSTRAP_INTERVAL_SECONDS
+              value: "10"
+            # Pending Sysbox pods older than this never trigger a reservation,
+            # and each pod triggers at most BOOTSTRAP_MAX_SEEDS_PER_POD.
+            - name: BOOTSTRAP_DEMAND_MAX_AGE_SECONDS
+              value: "1800"
+            - name: BOOTSTRAP_MAX_SEEDS_PER_POD
+              value: "2"
+            - name: GATE_READY_FILE
+              value: /tmp/bootstrap-pass
+            - name: HOME
+              value: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            exec:
+              command: [/bin/bash, -c, 't=$(cat /tmp/bootstrap-pass) && [ $(( $(date +%s) - t )) -lt 60 ]']
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: [/bin/bash, -c, 't=$(cat /tmp/bootstrap-pass) && [ $(( $(date +%s) - t )) -lt 60 ]']
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            failureThreshold: 6
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+      volumes:
+        - name: scripts
+          configMap:
+            name: sysbox-aks-eval-scripts
+        - name: tmp
+          emptyDir: {}
+        - name: token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef: {fieldPath: metadata.namespace}
