@@ -1969,10 +1969,11 @@ spec:
           title: OpenHands Resolver Label
           help_text: >-
             The OpenHands trigger label and @mention for supported issue and pull
-            request integrations. Defaults to "openhands". Set a custom value so
-            this instance only responds to that label and ignores the default.
+            request integrations. Leave empty to manage the label on Super Admin >
+            Instance Settings, where it is "openhands" until a Super Admin changes
+            it. A value set here is applied each time OpenHands starts and
+            replaces the label saved there.
           type: text
-          default: "openhands"
         - name: litellm_forward_client_headers
           title: Enable Forwarding Client Headers Through LiteLLM to LLM Providers
           help_text: >-
