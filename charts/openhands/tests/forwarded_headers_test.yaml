@@ -3,6 +3,7 @@ templates:
   - deployment.yaml
   - integration-events-deployment.yaml
   - mcp-events-deployment.yaml
+  - app-network-policy.yaml
   - litellm-config-script.yaml
 tests:
   - it: trusts no proxy unless the operator names one
@@ -41,3 +42,49 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: FORWARDED_ALLOW_IPS, value: 10.42.0.0/24}
           count: 1
+  - it: leaves the app open to every caller unless the operator turns the policy on
+    template: app-network-policy.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: protects every pod that runs the app
+    set:
+      appNetworkPolicy.enabled: true
+    asserts:
+      - template: deployment.yaml
+        equal:
+          path: spec.template.metadata.labels.app
+          value: openhands
+      - template: integration-events-deployment.yaml
+        equal:
+          path: spec.template.metadata.labels.app
+          value: openhands-integrations
+      - template: mcp-events-deployment.yaml
+        equal:
+          path: spec.template.metadata.labels.app
+          value: openhands-mcp
+      - template: app-network-policy.yaml
+        equal:
+          path: spec.podSelector
+          value:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [openhands, openhands-integrations, openhands-mcp]
+  - it: admits every pod except a sandbox
+    template: app-network-policy.yaml
+    set:
+      appNetworkPolicy.enabled: true
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress]
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector: {}
+                  podSelector:
+                    matchExpressions:
+                      - key: runtime_id
+                        operator: DoesNotExist

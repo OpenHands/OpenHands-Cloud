@@ -1127,8 +1127,10 @@ them, the app takes the caller's address from `X-Forwarded-For` and the scheme f
   `openhands-service`. If the range includes sandbox pods, as the whole pod CIDR does, a sandbox can
   forge the IP address in the audit log. If your ingress controller has no address range of its
   own, enable [Sandbox Network Isolation](#sandbox-network-isolation) first, so that sandboxes
-  reach the app only through the ingress controller. Other workloads in the range can still set the
-  address.
+  reach the app only through the ingress controller. If the controller runs on the pod network, you
+  can set `appNetworkPolicy.enabled: true` instead. The app's pods then accept connections from
+  every pod except a sandbox, and from no caller that isn't a pod. Other workloads in the range can
+  still set the address.
 - **The ingress controller sees the caller.** A `LoadBalancer` or `NodePort` Service with
   `externalTrafficPolicy: Cluster`, the default, replaces the caller's address with a node address,
   and the app records that. Set `externalTrafficPolicy: Local` on the controller's Service, and run
