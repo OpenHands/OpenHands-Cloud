@@ -2,6 +2,29 @@ suite: run behavior env wiring
 templates:
   - templates/deployment.yaml
 tests:
+  - it: requires callback signing configuration for brokered Git
+    set:
+      env.AUTOMATION_BROKERED_GIT_LAUNCH_ENABLED: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'Brokered Git automation requires automation.runCallbackSigningKeyFromSecret'
+
+  - it: mounts the signing key from a Secret for brokered Git
+    set:
+      env.AUTOMATION_BROKERED_GITHUB_LAUNCH_ENABLED: "true"
+      runCallbackSigningKeyFromSecret.name: run-callback-signing
+      runCallbackSigningKeyFromSecret.key: signing-key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_RUN_CALLBACK_SIGNING_KEY
+            valueFrom:
+              secretKeyRef:
+                name: run-callback-signing
+                key: signing-key
+          count: 1
+
   - it: ships auto-disable off and immediate sandbox cleanup
     asserts:
       # 0, not the service's own default of 3 — the chart must not auto-disable.

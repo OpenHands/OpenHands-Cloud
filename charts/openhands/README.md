@@ -222,8 +222,11 @@ environment. The chart forwards the effective `GITHUB_BROKER_ENABLED` and
 `GITHUB_BROKER_ORG_IDS` for automation, and
 `GITHUB_INTERACTIVE_BROKER_ENABLED`, `GITHUB_INTERACTIVE_BROKER_ORG_IDS`,
 `GITHUB_INTERACTIVE_BROKER_APP_ID`, and
-`GITHUB_INTERACTIVE_BROKER_PROVIDER_ID` for conversations. Enable GitHub
-brokered launches in the Automation release for scheduled and webhook runs.
+`GITHUB_INTERACTIVE_BROKER_PROVIDER_ID` for conversations. Enable
+the corresponding brokered launch flags in the Automation release for
+scheduled and webhook runs. Set `automation.runCallbackSigningKeyFromSecret`
+to a Secret name and key holding at least 32 bytes of signing material so
+the Automation backend can authenticate run callbacks.
 The app server receives the Automation service key. The Automation subchart
 configures its client key separately. Other Enterprise workloads that share
 the common environment do not receive the server key.
