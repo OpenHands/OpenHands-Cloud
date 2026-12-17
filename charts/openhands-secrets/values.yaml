@@ -15,6 +15,7 @@ config:
   keycloak_admin_ui_password: ""
   keycloak_admin_password: ""
   keycloak_client_secret: ""
+  laminar_oidc_client_secret: ""
   litellm_api_key: ""
   litellm_admin_password: ""
   litellm_salt_key: ""

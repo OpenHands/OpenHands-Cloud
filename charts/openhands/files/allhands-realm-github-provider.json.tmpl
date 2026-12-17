@@ -69,9 +69,6 @@
             "uma_authorization"
           ],
           "client": {
-            "broker": [
-              "read-token"
-            ],
             "account": [
               "manage-account",
               "view-profile"
@@ -472,14 +469,6 @@
     }
   ],
   "clientScopeMappings": {
-    "broker": [
-      {
-        "client": "account-console",
-        "roles": [
-          "read-token"
-        ]
-      }
-    ],
     "account": [
       {
         "client": "account-console",
@@ -719,15 +708,11 @@
         "https://$WEB_HOST/slack/keycloak-callback",
         "https://$WEB_HOST/api/email/verified",
         "https://$WEB_HOST/plugins/auth/callback",
-        "/realms/$KEYCLOAK_REALM_NAME/$KEYCLOAK_CLIENT_ID/*",
-        "https://$LAMINAR_WEB_HOST/api/auth/callback/keycloak",
-        "https://analytics.$WEB_HOST/api/auth/callback/keycloak"
+        "/realms/$KEYCLOAK_REALM_NAME/$KEYCLOAK_CLIENT_ID/*"
       ],
       "webOrigins": [
         "https://$WEB_HOST",
-        "https://$AUTH_WEB_HOST",
-        "https://$LAMINAR_WEB_HOST",
-        "https://analytics.$WEB_HOST"
+        "https://$AUTH_WEB_HOST"
       ],
       "notBefore": 0,
       "bearerOnly": false,
@@ -751,7 +736,7 @@
         "backchannel.logout.revoke.offline.tokens": "false"
       },
       "authenticationFlowBindingOverrides": {},
-      "fullScopeAllowed": true,
+      "fullScopeAllowed": false,
       "nodeReRegistrationTimeout": -1,
       "defaultClientScopes": [
         "web-origins",
@@ -1740,7 +1725,7 @@
       "updateProfileFirstLoginMode": "on",
       "trustEmail": true,
       "storeToken": true,
-      "addReadTokenRoleOnCreate": true,
+      "addReadTokenRoleOnCreate": false,
       "authenticateByDefault": false,
       "linkOnly": false,
       "hideOnLogin": false,
@@ -1815,7 +1800,7 @@
       "updateProfileFirstLoginMode": "on",
       "trustEmail": true,
       "storeToken": true,
-      "addReadTokenRoleOnCreate": true,
+      "addReadTokenRoleOnCreate": false,
       "authenticateByDefault": false,
       "linkOnly": false,
       "hideOnLogin": false,

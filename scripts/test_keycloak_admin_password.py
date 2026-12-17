@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import runpy
 import subprocess
 import tempfile
 import textwrap
@@ -1000,6 +1001,77 @@ def test_pre_upgrade_check_does_not_blame_the_password_when_the_admin_login_gets
         server.shutdown()
     assert "stopped answering during the admin login check" in out
     assert "Set the Keycloak Admin Password" not in out
+
+
+@pytest.mark.parametrize("legacy_grants", [False, True])
+def test_laminar_client_token_permissions(keycloak, legacy_grants):
+    status, auth = request(
+        keycloak + "/realms/master/protocol/openid-connect/token",
+        {
+            "client_id": "admin-cli",
+            "grant_type": "password",
+            "username": "tmpadmin",
+            "password": BOOTSTRAP_PASSWORD,
+        },
+    )
+    assert status == 200
+    policy = runpy.run_path(
+        str(ROOT / "charts/openhands/files/reconcile-client-permissions.py")
+    )
+    admin = policy["Realm"](keycloak + "/admin/realms", auth["access_token"])
+    admin.request("POST", "", {"realm": "client-test", "enabled": True})
+    realm = policy["Realm"](admin.url + "/client-test", admin.token)
+    callback = "https://custom.example.org/api/auth/callback/keycloak"
+    app_callback = "https://app.example.org/oauth/callback"
+    realm.request(
+        "POST",
+        "/clients",
+        {
+            "clientId": "app",
+            "enabled": True,
+            "protocol": "openid-connect",
+            "publicClient": False,
+            "secret": "test-app",
+            "redirectUris": [app_callback, callback],
+            "fullScopeAllowed": True,
+        },
+    )
+    realm.request("POST", "/users", {"username": "tester", "enabled": True})
+    user_id = realm.request("GET", "/users?username=tester")[0]["id"]
+    if legacy_grants:
+        default_role = realm.request("GET", "")["defaultRole"]["id"]
+        for client, name in (
+            ("broker", "read-token"),
+            ("realm-management", "impersonation"),
+        ):
+            client_id = realm.client(client)["id"]
+            role = realm.request("GET", f"/clients/{client_id}/roles/{name}")
+            realm.request("POST", f"/roles-by-id/{default_role}/composites", [role])
+            realm.request(
+                "POST", f"/users/{user_id}/role-mappings/clients/{client_id}", [role]
+            )
+
+    for _ in range(2):
+        policy["reconcile"](
+            realm, "app", "app.example.org", "custom.example.org", "test-analytics"
+        )
+    for name, redirect, secret in (
+        ("app", app_callback, "test-app"),
+        ("laminar", callback, "test-analytics"),
+    ):
+        client = realm.client(name)
+        path = "/clients/" + client["id"]
+        assert client["redirectUris"] == [redirect]
+        assert realm.request("GET", path + "/client-secret")["value"] == secret
+        claims = realm.request(
+            "GET",
+            path + "/evaluate-scopes/generate-example-access-token?userId=" + user_id,
+        )
+        roles = claims.get("resource_access", {})
+        assert ("read-token" in roles.get("broker", {}).get("roles", [])) == (
+            name == "app"
+        )
+        assert "impersonation" not in roles.get("realm-management", {}).get("roles", [])
 
 
 def run_realm_function(function, realm_url, token, tmp_path):

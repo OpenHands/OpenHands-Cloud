@@ -264,27 +264,19 @@ def test_keycloak_error_guard_catches_missing_error_message() -> None:
         assert_keycloak_api_call_detects_error_message(script_template)
 
 
-def test_realm_template_uses_laminar_web_host_variable() -> None:
-    """The realm template must use $LAMINAR_WEB_HOST instead of hardcoded laminar URLs.
-
-    This allows customers with custom Laminar domains to configure the redirect
-    URLs correctly without being reset on pod restarts.
-    """
-    realm_template = REALM_TEMPLATE.read_text(encoding="utf-8")
-    assert "$LAMINAR_WEB_HOST" in realm_template, (
-        "Realm template must use $LAMINAR_WEB_HOST variable for laminar redirect URLs"
+def test_application_client_and_default_realm_roles() -> None:
+    realm = json.loads(REALM_TEMPLATE.read_text())
+    app = next(c for c in realm["clients"] if c["clientId"] == "$KEYCLOAK_CLIENT_ID")
+    assert not app["fullScopeAllowed"]
+    assert all("/api/auth/callback/keycloak" not in uri for uri in app["redirectUris"])
+    default = next(
+        r for r in realm["roles"]["realm"] if r["name"] == realm["defaultRole"]["name"]
     )
-    # Ensure the hardcoded laminar.$WEB_HOST pattern is not present
-    assert "laminar.$WEB_HOST" not in realm_template, (
-        "Realm template must not use hardcoded 'laminar.$WEB_HOST' pattern"
-    )
-
-
-def test_keycloak_config_script_includes_laminar_web_host_in_envsubst() -> None:
-    """The keycloak config script must include LAMINAR_WEB_HOST in envsubst."""
-    script_template = KEYCLOAK_CONFIG_SCRIPT.read_text(encoding="utf-8")
-    assert "$LAMINAR_WEB_HOST" in script_template, (
-        "keycloak-config-script.yaml must include $LAMINAR_WEB_HOST in envsubst"
+    grants = default["composites"]["client"]
+    assert "read-token" not in grants.get("broker", [])
+    assert "impersonation" not in grants.get("realm-management", [])
+    assert not any(
+        p.get("addReadTokenRoleOnCreate") for p in realm["identityProviders"]
     )
 
 
