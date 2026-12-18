@@ -1097,7 +1097,8 @@ spec:
             their OpenHands account and both addresses belong to the same person. Enter
             comma-separated alias=primary pairs, for example one.example.com=example.com. A Jira
             email on an alias domain that matches no OpenHands account is then matched on the
-            primary domain.
+            primary domain. With OAuth V2 Login on, users who signed in with a Jira Data Center
+            auth provider are matched by their Jira user key and need no alias.
           type: text
           when: 'repl{{ and (ConfigOptionEquals "jira_data_center_enabled" "1") (ConfigOptionEquals "jira_data_center_link_method" "email") }}'
 
