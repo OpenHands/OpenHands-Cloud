@@ -375,12 +375,27 @@ data:
 
       # 1. Update realm-level settings only (token lifespans, login config, SMTP, etc.).
       #    Strip all sub-resource collections to avoid side effects.
+      #    An admin's event settings must survive this update, so they are not
+      #    sent. A realm whose saved events were never set up (off, no event
+      #    types, no expiration) takes the template's values once: that turns
+      #    on the saved login failures the Audit Log reads.
+      EVENT_SETTINGS='.eventsListeners, .adminEventsEnabled, .adminEventsDetailsEnabled'
+      LIVE_REALM=""
+      if keycloak_get_optional "$KC_REALM"; then
+        LIVE_REALM=$RESPONSE
+      fi
+      # A realm that cannot be read counts as set up, so nothing is sent.
+      if ! printf '%s\n' "$LIVE_REALM" | jq -e '(.eventsEnabled == false)
+          and (((.enabledEventTypes // []) | length) == 0)
+          and ((.eventsExpiration // 0) == 0)' >/dev/null 2>&1; then
+        EVENT_SETTINGS="$EVENT_SETTINGS, .eventsEnabled, .enabledEventTypes, .eventsExpiration"
+      fi
       jq 'del(.clients, .clientScopes, .roles, .groups, .defaultRole,
              .scopeMappings, .clientScopeMappings, .identityProviders,
              .identityProviderMappers, .authenticationFlows, .authenticatorConfig,
              .requiredActions, .components, .defaultDefaultClientScopes,
              .defaultOptionalClientScopes, .clientProfiles, .clientPolicies,
-             .keycloakVersion, .id)' $REALM_JSON > /tmp/realm-settings.json
+             .keycloakVersion, .id, '"$EVENT_SETTINGS"')' $REALM_JSON > /tmp/realm-settings.json
       if [ ! -s /tmp/realm-settings.json ]; then
         echo "Error: Failed to generate realm settings JSON"
         exit 1
