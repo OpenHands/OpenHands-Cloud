@@ -34,8 +34,18 @@ spec:
           version: "37.4.0"
           namespace: traefik
           values: |
+            # One Traefik pod on every node. With externalTrafficPolicy: Local a
+            # node only hands traffic to a pod of its own, so a node without one
+            # would drop what it receives. Keep Traefik on the pod network:
+            # appNetworkPolicy in openhands.yaml admits only pods to the app.
+            deployment:
+              kind: DaemonSet
             service:
               type: NodePort
+              # Keep the caller's address. The default (Cluster) replaces it with
+              # a node address, and the audit log would record that.
+              spec:
+                externalTrafficPolicy: Local
             ports:
               web:
                 exposedPort: 80
