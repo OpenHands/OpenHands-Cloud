@@ -3,6 +3,7 @@
 {{- $name := include "openhands.gitlabRelay.name" . }}
 {{- $port := include "openhands.gitlabRelay.port" . | int }}
 {{- $tlsDir := include "openhands.gitlabRelay.tlsDir" . }}
+{{- $gitEgressProxy := $relay.gitEgressProxy | default dict }}
 {{- /*
 Direct HTTPS listener for the GitLab relay, started with the Enterprise
 package launcher (python -m server.gitlab_relay). The launcher terminates TLS
@@ -68,6 +69,14 @@ spec:
               - key: tls.key
                 path: tls.key
         {{- include "openhands.caBundle.volume" . | nindent 8 }}
+        {{- with $gitEgressProxy.existingCASecret }}
+        - name: git-egress-proxy-ca
+          secret:
+            secretName: {{ . | quote }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
       containers:
       - name: gitlab-relay
         imagePullPolicy: Always
@@ -107,6 +116,11 @@ spec:
             mountPath: {{ $tlsDir }}
             readOnly: true
           {{- include "openhands.caBundle.volumeMount" . | nindent 10 }}
+          {{- if $gitEgressProxy.existingCASecret }}
+          - name: git-egress-proxy-ca
+            mountPath: /etc/openhands/git-egress-proxy
+            readOnly: true
+          {{- end }}
         env:
         {{- include "openhands.gitlabRelay.env" . | nindent 8 }}
         {{- /* Listener settings exist only on the relay and come from chart
@@ -114,4 +128,12 @@ spec:
                inherited env and validation rejects them in .Values.env. */}}
         {{- include "openhands.gitlabRelay.listenerEnv" . | nindent 8 }}
         {{- include "openhands.caBundle.env" . | nindent 8 }}
+        {{- with $gitEgressProxy.url }}
+        - name: GIT_EGRESS_PROXY_URL
+          value: {{ . | quote }}
+        {{- end }}
+        {{- if $gitEgressProxy.existingCASecret }}
+        - name: GIT_EGRESS_PROXY_CA_BUNDLE
+          value: /etc/openhands/git-egress-proxy/ca.crt
+        {{- end }}
 {{- end }}

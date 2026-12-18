@@ -23,6 +23,85 @@ set:
   runtime-api.podIdentity.enabled: true
   runtime-api.env.ADDITIONAL_CONFIGMAPS: openhands-ca-bundle:/etc/openhands/ca-bundle
 tests:
+  - it: renders a GitHub-only relay and carries its effective settings
+    template: gitlab-relay-deployment.yaml
+    set:
+      gitlab.enabled: false
+      env.GITHUB_BROKER_ENABLED: "true"
+      env.GITHUB_BROKER_ORG_IDS: 0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c
+      global.gitlabRelay.inheritedEnv: [LOG_JSON]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITHUB_BROKER_ENABLED
+            value: "true"
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITHUB_BROKER_ORG_IDS
+            value: 0b8f3a52-6c1d-4e2a-9f7b-3d5c8e1a2b4c
+          count: 1
+
+  - it: leaves egress forwarding unconfigured by default
+    template: gitlab-relay-deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GIT_EGRESS_PROXY_URL
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: git-egress-proxy-ca
+          any: true
+
+  - it: sets a relay-only CONNECT endpoint and mounts only its verification bundle
+    template: gitlab-relay-deployment.yaml
+    set:
+      global.gitlabRelay.gitEgressProxy.url: http://git-egress.example.internal:8080
+      global.gitlabRelay.gitEgressProxy.existingCASecret: git-egress-trust
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GIT_EGRESS_PROXY_URL
+            value: http://git-egress.example.internal:8080
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GIT_EGRESS_PROXY_CA_BUNDLE
+            value: /etc/openhands/git-egress-proxy/ca.crt
+          count: 1
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: git-egress-proxy-ca
+            secret:
+              secretName: git-egress-trust
+              items:
+                - key: ca.crt
+                  path: ca.crt
+
+  - it: rejects a proxy CA without its CONNECT endpoint
+    template: validations.yaml
+    set:
+      global.gitlabRelay.gitEgressProxy.existingCASecret: git-egress-trust
+    asserts:
+      - failedTemplate:
+          errorPattern: 'gitEgressProxy.existingCASecret requires global.gitlabRelay.gitEgressProxy.url'
+
+  - it: rejects Git proxy settings on the app
+    template: validations.yaml
+    set:
+      env.GIT_EGRESS_PROXY_URL: http://git-egress.example.internal:8080
+    asserts:
+      - failedTemplate:
+          errorPattern: 'GIT_EGRESS_PROXY_URL is configured on the app'
+
   - it: keeps the required runtime and OAuth variables after replacing inheritedEnv
     template: gitlab-relay-deployment.yaml
     set:
@@ -680,7 +759,7 @@ tests:
       gitlab.enabled: false
     asserts:
       - failedTemplate:
-          errorPattern: "requires gitlab.enabled=true"
+          errorPattern: "requires GitLab or an enabled GitHub broker"
 
   - it: rejects the relay when sandboxes run in another cluster
     template: validations.yaml
