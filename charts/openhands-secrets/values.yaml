@@ -112,6 +112,8 @@ config:
   automation_git_sync_secret: ""
   automation_kv_secret: ""
   automations_db_password: ""
+  # Optional password for the Automations read replica user
+  automations_read_db_password: ""
 
   # TLS certificates
   tls_certificate: ""
