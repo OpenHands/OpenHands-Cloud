@@ -2,7 +2,7 @@ apiVersion: v2
 description: OpenHands is an AI-driven autonomous software engineer
 name: openhands
 appVersion: 1.116.1
-version: 0.141.1
+version: 0.142.0
 dependencies:
   - name: keycloak
     version: 24.7.5
