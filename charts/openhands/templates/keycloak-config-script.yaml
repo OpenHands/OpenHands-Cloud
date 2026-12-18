@@ -1,4 +1,4 @@
-{{- if and .Values.enabled (include "openhands.keycloakProvisionRealm" .) }}
+{{- if and .Values.enabled (include "openhands.keycloakConfigureClients" .) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,6 +8,8 @@ metadata:
 data:
   keycloak-admin-api-scope.sh: |
     {{- include "openhands.keycloakAdminApiScopeScript" . | nindent 4 }}
+  reconcile-client-permissions.py: |
+    {{- .Files.Get "files/reconcile-client-permissions.py" | nindent 4 }}
   keycloak-config.sh: |
     #!/bin/sh
     set -e
@@ -159,6 +161,23 @@ data:
         sleep 5
     done
 
+    reconcile_client_permissions() {
+      printf '%s\n' "$ACCESS_TOKEN" | python /scripts/reconcile-client-permissions.py
+    }
+
+    if [ "${KEYCLOAK_CLIENTS_ONLY:-false}" = true ]; then
+      if ACCESS_TOKEN=$(provisioning_token) && curl -fsS -o /dev/null \
+          -H "Authorization: Bearer $ACCESS_TOKEN" \
+          "$KEYCLOAK_SERVER_URL/admin/realms/$KEYCLOAK_REALM_NAME"; then
+        :
+      else
+        KEYCLOAK_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_UI_PASSWORD:-$KEYCLOAK_ADMIN_PASSWORD}
+        refresh_access_token
+      fi
+      reconcile_client_permissions
+      exit 0
+    fi
+
     USE_PROVISIONER=false
     if ACCESS_TOKEN=$(provisioning_token) && curl -fsS -o /dev/null \
       -H "Authorization: Bearer $ACCESS_TOKEN" \
@@ -309,7 +328,7 @@ data:
     export BITBUCKET_DATA_CENTER_HOST=${BITBUCKET_DATA_CENTER_HOST:-"placeholder.invalid"}
     export GITLAB_HOST=${GITLAB_HOST:-"gitlab.com"}
     export AZURE_DEVOPS_TENANT_ID=${AZURE_DEVOPS_TENANT_ID:-"common"}
-    envsubst '$WEB_HOST,$AUTH_WEB_HOST,$LAMINAR_WEB_HOST,$KEYCLOAK_REALM_NAME,$KEYCLOAK_CLIENT_ID,$KEYCLOAK_CLIENT_SECRET,$GITHUB_APP_CLIENT_ID,$GITHUB_APP_CLIENT_SECRET,$GITLAB_APP_CLIENT_ID,$GITLAB_APP_CLIENT_SECRET,$GITLAB_HOST,$BITBUCKET_APP_CLIENT_ID,$BITBUCKET_APP_CLIENT_SECRET,$GITHUB_BASE_URL,$KEYCLOAK_SMTP_PASSWORD,$BITBUCKET_DATA_CENTER_HOST,$BITBUCKET_DATA_CENTER_CLIENT_ID,$BITBUCKET_DATA_CENTER_CLIENT_SECRET,$AZURE_DEVOPS_TENANT_ID,$AZURE_DEVOPS_CLIENT_ID,$AZURE_DEVOPS_CLIENT_SECRET'< /realm-template/allhands-realm-github-provider.json.tmpl > /tmp/allhands-realm-github-provider.json
+    envsubst '$WEB_HOST,$AUTH_WEB_HOST,$KEYCLOAK_REALM_NAME,$KEYCLOAK_CLIENT_ID,$KEYCLOAK_CLIENT_SECRET,$GITHUB_APP_CLIENT_ID,$GITHUB_APP_CLIENT_SECRET,$GITLAB_APP_CLIENT_ID,$GITLAB_APP_CLIENT_SECRET,$GITLAB_HOST,$BITBUCKET_APP_CLIENT_ID,$BITBUCKET_APP_CLIENT_SECRET,$GITHUB_BASE_URL,$KEYCLOAK_SMTP_PASSWORD,$BITBUCKET_DATA_CENTER_HOST,$BITBUCKET_DATA_CENTER_CLIENT_ID,$BITBUCKET_DATA_CENTER_CLIENT_SECRET,$AZURE_DEVOPS_TENANT_ID,$AZURE_DEVOPS_CLIENT_ID,$AZURE_DEVOPS_CLIENT_SECRET'< /realm-template/allhands-realm-github-provider.json.tmpl > /tmp/allhands-realm-github-provider.json
     # Apply realm SSO session lifetimes (seconds) on top of the rendered realm
     # JSON. These are numeric realm-level fields, so they are set with jq (the
     # template must stay valid JSON) and flow through both the create path and
@@ -464,6 +483,9 @@ data:
       # from the beginning without side effects.
       echo "Updated allhands realm configuration."
     fi
+
+    refresh_access_token
+    reconcile_client_permissions
 
     {{- if and .Values.enterpriseSSO.enabled .Values.enterpriseSSO.idpMetadataUrl }}
     # Enterprise SSO: upsert the enterprise_sso SAML identity provider from the

@@ -1,4 +1,4 @@
-{{- if and .Values.enabled (include "openhands.keycloakProvisionRealm" .) }}
+{{- if and .Values.enabled (include "openhands.keycloakConfigureClients" .) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

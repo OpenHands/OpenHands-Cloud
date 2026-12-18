@@ -10,11 +10,18 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 REPLICATED_OPENHANDS = (
     Path(__file__).resolve().parents[1] / "replicated" / "openhands.yaml"
 )
+EMBEDDED_CLUSTER = REPLICATED_OPENHANDS.with_name("embedded-cluster.yaml")
 
 
 def forwarded_allow_ips() -> str:
     values = yaml.safe_load(REPLICATED_OPENHANDS.read_text())["spec"]["values"]
     return values["env"]["FORWARDED_ALLOW_IPS"]
+
+
+def traefik_values() -> dict:
+    extensions = yaml.safe_load(EMBEDDED_CLUSTER.read_text())["spec"]["extensions"]
+    traefik = next(c for c in extensions["helm"]["charts"] if c["name"] == "traefik")
+    return yaml.safe_load(traefik["values"])
 
 
 def seen_by_app(client_ip: str, forwarded_for: str) -> tuple[str, str]:
@@ -71,3 +78,21 @@ def test_request_from_outside_private_ranges_keeps_the_peer_address_and_scheme(
     peer_ip,
 ):
     assert seen_by_app(peer_ip, "203.0.113.7") == ("http", peer_ip)
+
+
+def test_traefik_receives_the_callers_address_instead_of_a_node_address():
+    service = traefik_values()["service"]
+
+    assert service["spec"]["externalTrafficPolicy"] == "Local"
+
+
+def test_every_node_runs_traefik_so_none_drops_the_traffic_it_receives():
+    deployment = traefik_values()["deployment"]
+
+    assert deployment["kind"] == "DaemonSet"
+
+
+def test_sandboxes_cannot_connect_to_the_app_directly():
+    values = yaml.safe_load(REPLICATED_OPENHANDS.read_text())["spec"]["values"]
+
+    assert values["appNetworkPolicy"]["enabled"] is True

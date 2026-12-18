@@ -177,21 +177,17 @@ laminar:
         secretName: "laminar-frontend-tls"
         clusterIssuer: "${CLUSTER_ISSUER}"
     # Auth via the existing Keycloak realm (mirrors saas-deploy production).
-    # Reuses the "allhands" confidential client from the keycloak-realm secret;
-    # its redirect URIs must include https://analytics.${BASE_DOMAIN}/api/auth/callback/keycloak
+    # The analytics client only receives identity scopes.
     env:
       nextauthUrl: "https://analytics.${BASE_DOMAIN}"
       nextPublicUrl: "https://analytics.${BASE_DOMAIN}"
     extraEnv:
       - name: AUTH_KEYCLOAK_ID
-        valueFrom:
-          secretKeyRef:
-            name: keycloak-realm
-            key: client-id
+        value: laminar
       - name: AUTH_KEYCLOAK_SECRET
         valueFrom:
           secretKeyRef:
-            name: keycloak-realm
+            name: laminar-oidc
             key: client-secret
       - name: AUTH_KEYCLOAK_ISSUER
         value: "https://auth.${BASE_DOMAIN}/realms/allhands"
