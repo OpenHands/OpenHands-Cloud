@@ -131,14 +131,8 @@ export class HomePage extends BasePage {
   }
 
   /**
-   * Select a repository via the "Open Repository" dialog on the Canvas home.
-   *
-   * Clicks the `open-repository-button` (which pops the `OpenRepositoryDialog`,
-   * rendered with `data-testid="open-repository-dialog-body"`), types the repo
-   * name into the dialog's search field, and picks the matching option. The
-   * chat composer stays visible with the selection pinned via
-   * `home-git-control-bar-preview` — that's the observable side-effect a
-   * follow-up `startNewConversation()` builds on.
+   * Search from the repository menu and verify the selected repository on
+   * the composer before starting a conversation.
    *
    * @param repoUrl - Full repository URL (e.g., https://github.com/OpenHands/deploy)
    */
@@ -146,6 +140,9 @@ export class HomePage extends BasePage {
     const repoName = repoUrl.split("/").slice(-2).join("/");
 
     await this.openRepositoryButton.click();
+    await this.page
+      .getByRole("menuitem", { name: "Search repositories", exact: true })
+      .click();
 
     const dialog = this.page.getByTestId("open-repository-dialog-body");
     await expect(dialog).toBeVisible({ timeout: 10_000 });
@@ -185,9 +182,7 @@ export class HomePage extends BasePage {
     await expect(confirm).toBeEnabled({ timeout: 10_000 });
     await confirm.click();
 
-    await expect(
-      this.page.getByTestId("home-git-control-bar-preview"),
-    ).toBeVisible({
+    await expect(this.openRepositoryButton).toHaveAccessibleName(repoName, {
       timeout: 10_000,
     });
   }
