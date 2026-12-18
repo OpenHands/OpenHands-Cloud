@@ -1034,25 +1034,21 @@ spec:
 
     - name: jira_data_center_integration
       title: Jira Data Center Integration
-      description: Enable the Jira Data Center issue integration. Configure the Jira server, linking method, and service account for this OpenHands Enterprise deployment.
+      description: Enable the Jira Data Center issue integration. Configure the Jira server, its OAuth 2.0 application, and the service account for this OpenHands Enterprise deployment.
       items:
         - name: jira_data_center_enabled
           title: Enable Jira Data Center Integration
           help_text: Enable the Jira Data Center issue integration.
           type: bool
           default: "0"
+        # Not shown in the Admin Console: new installs always link Jira users
+        # through OAuth. The item and its "email" choice stay so installs that
+        # already saved "email" keep that linking method after an upgrade.
         - name: jira_data_center_link_method
           title: How should Jira users be linked to OpenHands accounts?
-          help_text: >-
-            OAuth (recommended): each user proves ownership of their Jira account via your server's
-            OAuth 2.0 application. When creating the OAuth app in Jira, use
-            https://app.<your-openhands-domain>/integration/jira-dc/callback as the callback URL,
-            then enter the app's client ID and secret below. Email match: users are linked by
-            matching their Jira email to their OpenHands email. Use this only if your Jira Data Center
-            server does not have an OAuth 2.0 application configured.
           type: select_one
           default: oauth
-          when: 'repl{{ ConfigOptionEquals "jira_data_center_enabled" "1" }}'
+          hidden: true
           items:
             - name: oauth
               title: OAuth (verified, recommended)
@@ -1085,7 +1081,11 @@ spec:
           required: true
         - name: jira_data_center_client_id
           title: Jira Data Center OAuth Client ID
-          help_text: Client ID from the OAuth 2.0 application on your Jira Data Center server.
+          help_text: >-
+            Client ID from the OAuth 2.0 application on your Jira Data Center server. Each user
+            proves ownership of their Jira account through this application. When creating it in
+            Jira, use https://app.<your-openhands-domain>/integration/jira-dc/callback as the
+            callback URL.
           type: text
           when: 'repl{{ and (ConfigOptionEquals "jira_data_center_enabled" "1") (ConfigOptionEquals "jira_data_center_link_method" "oauth") }}'
           required: true
