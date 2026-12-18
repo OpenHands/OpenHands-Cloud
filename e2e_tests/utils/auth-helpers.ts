@@ -684,14 +684,21 @@ export async function handle2FA(page: Page, totpSecret: string): Promise<void> {
   if (isOtpVisible) {
     console.log("2FA required, generating TOTP code...");
 
-    for (let attempt = 1; attempt <= TOTP_ATTEMPTS; attempt++) {
-      if (await submitTotpCode(page, otpField, totpSecret)) {
-        break;
-      }
-      if (attempt < TOTP_ATTEMPTS) {
+    let settled = false;
+    for (let attempt = 1; attempt <= TOTP_ATTEMPTS && !settled; attempt++) {
+      const accepted = await submitTotpCode(page, otpField, totpSecret);
+      // The 2FA reminder page shares this URL, so no code field means the code was accepted.
+      settled = accepted || !(await otpField.isVisible());
+      if (!settled && attempt < TOTP_ATTEMPTS) {
         console.log("2FA code not accepted, retrying in the next window...");
         await waitForNextTotpWindow();
       }
+    }
+    if (!settled) {
+      throw new Error(
+        `GitHub did not accept the 2FA code after ${TOTP_ATTEMPTS} attempts; ` +
+          `last URL was ${describeUrlWithoutValues(page.url())}`,
+      );
     }
   }
 
@@ -726,9 +733,12 @@ async function submitTotpCode(
     return true;
   }
 
-  // A spent code stays on the page with an error. Clicking Verify would only
-  // submit it again.
-  if (await page.getByText(/already been used or is too old/i).isVisible()) {
+  // Clicking Verify only helps while the code is unsubmitted. A spent code
+  // stays on the page with an error, and the 2FA reminder page has no field.
+  if (
+    !(await otpField.isVisible()) ||
+    (await page.getByText(/already been used or is too old/i).isVisible())
+  ) {
     return false;
   }
 
