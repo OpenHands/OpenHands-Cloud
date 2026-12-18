@@ -58,7 +58,8 @@
 {{- /*
     Unset unless a label is configured: the app then uses the label saved on
     Super Admin > Instance Settings ("openhands" until one is saved). A value
-    here is stored over the saved label each time the app starts.
+    here only sets the label while none is saved. After that the label is
+    managed on Instance Settings, and a change here has no effect.
    */}}
 {{- with get $integrations "resolverLabel" }}
 - name: OH_RESOLVER_LABEL
