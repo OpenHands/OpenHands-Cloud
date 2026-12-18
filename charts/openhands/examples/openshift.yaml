@@ -1,0 +1,154 @@
+# Example site values for installing the openhands chart on OpenShift.
+#
+# Opt-in: nothing here changes the chart's defaults. Layer it on top of your
+# own site values, after them so these keys win:
+#
+#   helm upgrade --install openhands <chart> -n <namespace> \
+#     -f my-site-values.yaml -f examples/openshift.yaml
+#
+# Every key below is an existing chart override. Helm deep-merges maps, so a
+# securityContext set here replaces only the keys it names; the chart's other
+# keys (for example runAsNonRoot and fsGroupChangePolicy: Always) still apply.
+# Lists such as supplementalGroups replace the chart's list. Set a key to null
+# to remove a chart default.
+#
+# Pod identity
+# ------------
+# The chart's built-in IDs (42420, 1000, 1001) are outside the UID and group
+# ranges OpenShift allocates to a namespace. This file sets the pod
+# securityContext of each OpenHands service, and of that service's Jobs and
+# CronJobs, to IDs from those ranges instead. Read the ranges with:
+#
+#   oc get namespace <namespace> -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.uid-range}{"\n"}{.metadata.annotations.openshift\.io/sa\.scc\.supplemental-groups}{"\n"}'
+#
+# Each annotation has the form <first>/<size>. Replace 1000680000 below:
+# runAsUser takes the first UID of the uid-range, runAsGroup and fsGroup the
+# first group of the supplemental-groups range. Pinning them keeps file
+# ownership on mounted volumes stable across reinstalls.
+#
+# Each image keeps read access to the files it ships through its own group
+# (42420, 1000 or 1001), listed in supplementalGroups. Check that the SCC your
+# pods are admitted under allows those groups, and drop the entry for an image
+# whose files are readable without it.
+#
+# These are the only pod fields this file sets. Whether a pod is admitted also
+# depends on the SCC the cluster selects for it and on the pod's other fields.
+# This file grants no SCC, Role or ClusterRole.
+#
+# Bundled third-party charts (postgresql, redis, litellm-helm and, if enabled,
+# keycloak, minio, rustfs, valkey, laminar) keep their own security settings
+# and storage; this file does not change them. Review them against your SCC,
+# or point the chart at external services (see the chart README).
+
+# --- OpenHands app ----------------------------------------------------------
+# Applies to the app, integration-events, mcp-events and GitLab relay
+# Deployments and to every Job and CronJob the openhands chart renders itself.
+securityContext:
+  runAsUser: 1000680000
+  runAsGroup: 1000680000
+  fsGroup: 1000680000
+  supplementalGroups: [42420]
+
+# --- Routes -----------------------------------------------------------------
+# OpenShift's ingress controller turns each Ingress of class
+# openshift-default into a Route. Set the class here; the hostname, TLS and
+# annotations stay site choices.
+ingress:
+  class: openshift-default
+  # host: "openhands.apps.example.com"
+  # Route options are read from Ingress annotations. Pick what your router
+  # setup needs, for example:
+  # annotations:
+  #   route.openshift.io/termination: edge
+#
+# To serve your own certificate instead, create a kubernetes.io/tls Secret and:
+# tls:
+#   enabled: true
+#   existingSecret: openhands-tls
+
+# --- Sandbox URLs (companion Runtime API release) ---------------------------
+# Uncomment this block together with the runtime-api block marked below, and
+# only with a Runtime API release that ships both switches there.
+#
+# The app reaches each sandbox at env.RUNTIME_URL_PATTERN. The Runtime API
+# names each sandbox host {id}{RUNTIME_URL_SEPARATOR}{RUNTIME_BASE_URL} and
+# takes the URL scheme it advertises from RUNTIME_DISABLE_SSL. Keep the three
+# consistent: an https pattern needs RUNTIME_DISABLE_SSL "false", and the
+# pattern's host must match the Runtime API's. The "-" separator puts
+# the generated hosts one label under the Ingress domain. Point wildcard
+# DNS at the router and use a router default certificate covering that
+# wildcard (here *.apps.example.com).
+#
+# env:
+#   RUNTIME_URL_PATTERN: "https://{runtime_id}-runtime.apps.example.com"
+
+# --- Standalone services ----------------------------------------------------
+# Each service's securityContext also applies to the Jobs and CronJobs that
+# its chart renders.
+
+runtime-api:
+  securityContext:
+    runAsUser: 1000680000
+    runAsGroup: 1000680000
+    fsGroup: 1000680000
+    supplementalGroups: [1000]
+  env:
+    # Class for the Ingress the Runtime API creates per sandbox.
+    INGRESS_CLASS: openshift-default
+    # Companion Runtime API release: the two switches below are proposed for a
+    # release that has not shipped. They are left off on purpose: an image
+    # without them ignores them, so sandbox pods would keep their fixed IDs and
+    # get no TLS while the values claimed otherwise. Enable this block only
+    # together with runtime-api.image.tag set to a release whose notes list
+    # both, and with the Sandbox URLs block above.
+    #
+    # Let the cluster assign each sandbox pod's UID, GID and fsGroup.
+    # RUNTIME_CLUSTER_ASSIGNED_IDENTITY: "true"
+    # Add a TLS section without a Secret to each sandbox Ingress, so the
+    # router serves its default certificate.
+    # RUNTIME_INGRESS_USE_DEFAULT_TLS: "true"
+    # Advertise https sandbox URLs. The chart sets "true" by default.
+    # RUNTIME_DISABLE_SSL: "false"
+    # Base each sandbox host is built from; must match RUNTIME_URL_PATTERN.
+    # RUNTIME_BASE_URL: "runtime.apps.example.com"
+    # RUNTIME_URL_SEPARATOR: "-"
+  # image:
+  #   tag: <Runtime API release that ships the switches above>
+
+automation:
+  securityContext:
+    runAsUser: 1000680000
+    runAsGroup: 1000680000
+    fsGroup: 1000680000
+    supplementalGroups: [42420]
+
+agent-canvas:
+  securityContext:
+    runAsUser: 1000680000
+    runAsGroup: 1000680000
+    fsGroup: 1000680000
+    supplementalGroups: [42420]
+
+# Disabled by default; these apply only when you enable the service.
+integrations-hub:
+  securityContext:
+    runAsUser: 1000680000
+    runAsGroup: 1000680000
+    fsGroup: 1000680000
+    supplementalGroups: [42420]
+
+plugin-directory:
+  securityContext:
+    runAsUser: 1000680000
+    runAsGroup: 1000680000
+    fsGroup: 1000680000
+    supplementalGroups: [1001]
+
+# Not covered here: these optional workloads set fixed IDs or host access that
+# the overrides above do not reach.
+# - device-plugin: privileged pods with host paths.
+# - secretProxy: the Iron Proxy pods run as 65532.
+# - Support-bundle preflight: the TLS hostname check pod
+#   (tls-hostname-check) runs as UID 1000. It runs only when the preflight
+#   runs and a certificate or tls.existingSecret is configured.
+# Leave them disabled, or have your cluster admin provide the access they need.
