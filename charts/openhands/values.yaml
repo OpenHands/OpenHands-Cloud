@@ -1632,10 +1632,11 @@ automation:
     replicas: 1
     resources:
       requests:
-        memory: 256Mi
+        memory: 512Mi
         cpu: 100m
       limits:
-        memory: 512Mi
+        # Idle is ~450Mi; the rest is headroom for git sync and dispatch.
+        memory: 1Gi
         cpu: 500m
   
   # Separate deployment for handling webhook events
