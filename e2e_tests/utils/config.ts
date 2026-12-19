@@ -257,6 +257,13 @@ export function newUserEmail(): string {
   return email;
 }
 
+/**
+ * Long-lived member a spec adds to its own throwaway org instead of creating
+ * a user (see "Member fixture user" in the README). ``provision-user`` creates
+ * the account on the first run against an instance and reuses it afterwards.
+ */
+export const MEMBER_FIXTURE_EMAIL = "e2e-member@e2e.example.com";
+
 /** Resolve and validate the Keycloak admin config used for New User cleanup. */
 export function keycloakAdminConfig(): KeycloakAdminConfig {
   return {

@@ -27,6 +27,9 @@ import { assertE2eOnlyEmail, e2eRunId } from "./config";
  *  - ``GET`` and ``DELETE /api/admin/directory/users`` (same module), to
  *    delete the New User's orphaned app accounts.
  *
+ *  - ``DELETE /api/admin/users/{user_id}`` (enterprise
+ *    server/routes/super_admins.py), to delete users a spec left behind.
+ *
  * Authentication: the super-admin API key is sent as ``Authorization: Bearer
  * <key>``. The key must be *unbound* (no org binding) so the server resolves
  * the target org per-request from the ``X-Org-Id`` header instead of pinning
@@ -337,6 +340,95 @@ export async function sweepE2eOrgs(
     }
   }
   console.log(`${logPrefix}: deleted ${deleted} of ${targets.length} e2e orgs`);
+}
+
+/**
+ * Email for a user a spec has to create itself. The global setup and teardown
+ * find leftover users by this shape. Lower case: the server lower-cases emails.
+ */
+export function e2eUserEmail(
+  label: string,
+  timestamp = e2eTimestamp(),
+  runId = e2eRunId(),
+): string {
+  return `e2e-${label}-${timestamp.toLowerCase()}-run-${runId}@e2e.example.com`;
+}
+
+// The run suffix is required, so the New User and the member fixture never match.
+const E2E_USER_EMAIL =
+  /^e2e-.+-(\d{4}-\d{2}-\d{2})t(\d{2})-(\d{2})-(\d{2})-(\d{3})z-run-([a-z0-9]{1,32})@e2e\.example\.com$/;
+
+export interface E2eUserEmail {
+  createdAt: Date;
+  runId: string;
+}
+
+/** Parse an ``e2eUserEmail``, or null for any other address. */
+export function parseE2eUserEmail(email: string): E2eUserEmail | null {
+  const match = E2E_USER_EMAIL.exec(email);
+  if (!match) {
+    return null;
+  }
+  const [, date, hours, minutes, seconds, millis, runId] = match;
+  const createdAt = new Date(
+    `${date}T${hours}:${minutes}:${seconds}.${millis}Z`,
+  );
+  if (Number.isNaN(createdAt.getTime())) {
+    return null;
+  }
+  return { createdAt, runId };
+}
+
+/**
+ * Delete every ``e2eUserEmail`` user that ``select`` picks. Run it after
+ * ``sweepE2eOrgs``: the server refuses to delete the last owner of an org.
+ * Never throws, for the same reason as the org sweep.
+ */
+export async function sweepE2eUsers(
+  baseUrl: string,
+  apiKey: string,
+  select: (user: E2eUserEmail) => boolean,
+  logPrefix: string,
+): Promise<void> {
+  let users: Array<{ user_id: string | null; email: string | null }>;
+  try {
+    users = await listAdminItems(baseUrl, apiKey, "api/admin/directory/users", {
+      q: "e2e.example.com",
+    });
+  } catch (err) {
+    console.warn(`${logPrefix}: could not list users, skipping: ${err}`);
+    return;
+  }
+
+  // A row without an id is a pending invitation, not an account.
+  const targets = users.filter((user) => {
+    const parsed = user.email ? parseE2eUserEmail(user.email) : null;
+    return user.user_id !== null && parsed !== null && select(parsed);
+  });
+  let deleted = 0;
+  for (const { user_id: userId, email } of targets) {
+    // This delete keeps the account when a cleanup step fails (503), so the
+    // next sweep can retry it. A 404 counts as already deleted.
+    const response = await fetch(
+      new URL(`api/admin/users/${userId}`, baseUrl).toString(),
+      { method: "DELETE", headers: superAdminHeaders(apiKey) },
+    ).catch((err: unknown) => err);
+    if (
+      response instanceof Response &&
+      (response.ok || response.status === 404)
+    ) {
+      deleted += 1;
+    } else {
+      const detail =
+        response instanceof Response
+          ? `${response.status} ${await response.text()}`
+          : response;
+      console.warn(`${logPrefix}: could not delete ${email}: ${detail}`);
+    }
+  }
+  console.log(
+    `${logPrefix}: deleted ${deleted} of ${targets.length} e2e users`,
+  );
 }
 
 /**
