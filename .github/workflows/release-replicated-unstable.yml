@@ -9,6 +9,7 @@ on:
       - 'charts/**'
       - 'Makefile'
       - 'scripts/replicated_deploy.sh'
+      - 'scripts/install_yq.py'
       - '.github/workflows/deploy-replicated.yml'
       - '.github/workflows/release-replicated-unstable.yml'
   workflow_dispatch:
@@ -32,7 +33,11 @@ jobs:
           version: 'v3.18.4'
 
       - name: Install yq
-        uses: mikefarah/yq@v4
+        # GitHub pulls Docker actions before any step can retry the pull.
+        run: |
+          if ! yq --version | grep -Fq 'github.com/mikefarah/yq/) version v4.'; then
+            python3 scripts/install_yq.py
+          fi
 
       - name: Install Replicated CLI
         env:
