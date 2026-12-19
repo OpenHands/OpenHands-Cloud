@@ -10,7 +10,7 @@
 #   NAMESPACE       target namespace (default: openhands)
 #   STORAGE_CLASS   EBS class with expansion (default: gp3)
 #   CLUSTER_ISSUER  cert-manager ClusterIssuer for HTTP-01 (default: letsencrypt)
-#   LLM_MODEL       Anthropic model id (default: claude-sonnet-4-5-20250929)
+#   LLM_MODEL       Anthropic model id (default: claude-sonnet-5-5)
 #   CHART_VERSION   chart version to install (default: latest)
 #   REGISTRY        "ghcr" (default) or "replicated"
 #   LICENSE_EMAIL, LICENSE_ID  required when REGISTRY=replicated
@@ -18,7 +18,7 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 namespace="${NAMESPACE:-openhands}"
-model="${LLM_MODEL:-claude-sonnet-4-5-20250929}"
+model="${LLM_MODEL:-claude-sonnet-5-5}"
 export STORAGE_CLASS="${STORAGE_CLASS:-gp3}"
 export CLUSTER_ISSUER="${CLUSTER_ISSUER:-letsencrypt}"
 export AWS_REGION="${AWS_REGION:-us-west-2}"
