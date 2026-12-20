@@ -188,7 +188,12 @@ env:
 agentServerEnv: {}
 
 integrations:
-  resolverLabel: "openhands"
+  # Issue label and @mention that start OpenHands on issues and pull requests
+  # (OH_RESOLVER_LABEL). The label is managed on Super Admin > Instance
+  # Settings, where it is "openhands" until a Super Admin changes it. A value
+  # set here only sets the label while none is saved there. Once a label is
+  # saved, a change here has no effect.
+  resolverLabel: ""
 
 # Object storage for conversation/session files. Always a durable object
 # store: any S3-compatible store (AWS S3, the bundled MinIO, R2, ...) or GCS.

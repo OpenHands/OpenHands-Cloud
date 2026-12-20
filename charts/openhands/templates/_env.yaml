@@ -55,8 +55,16 @@
   value: {{ not (empty (trim $automationServiceUrl)) | quote }}
 - name: DUPLICATE_EMAIL_CHECK
   value: {{ .Values.duplicateEmailCheck | quote }}
+{{- /*
+    Unset unless a label is configured: the app then uses the label saved on
+    Super Admin > Instance Settings ("openhands" until one is saved). A value
+    here only sets the label while none is saved. After that the label is
+    managed on Instance Settings, and a change here has no effect.
+   */}}
+{{- with get $integrations "resolverLabel" }}
 - name: OH_RESOLVER_LABEL
-  value: {{ get $integrations "resolverLabel" | default "openhands" | quote }}
+  value: {{ . | quote }}
+{{- end }}
 - name: LOG_JSON # Configure structured logging for Google Cloud
   value: '1'
 - name: LOG_JSON_LEVEL_KEY
