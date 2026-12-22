@@ -280,6 +280,8 @@ def test_legacy_model_route_remains_available(provider: str) -> None:
     [
         ("anthropic/claude-sonnet-4.5", 64_000),
         ("anthropic/claude-opus-4.7", 128_000),
+        ("anthropic/claude-opus-5.6", 128_000),
+        ("anthropic/claude-sonnet-5.6", 128_000),
     ],
 )
 def test_openrouter_alias_inherits_token_limits(model: str, output_limit: int) -> None:
