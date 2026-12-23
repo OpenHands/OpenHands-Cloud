@@ -1095,6 +1095,17 @@ spec:
           type: password
           when: 'repl{{ and (ConfigOptionEquals "jira_data_center_enabled" "1") (ConfigOptionEquals "jira_data_center_link_method" "oauth") }}'
           required: true
+        - name: jira_data_center_email_domain_aliases
+          title: Jira Data Center Email Domain Aliases
+          help_text: >-
+            Optional. Set this when Jira shows users under a different email domain than the one on
+            their OpenHands account and both addresses belong to the same person. Enter
+            comma-separated alias=primary pairs, for example one.example.com=example.com. A Jira
+            email on an alias domain that matches no OpenHands account is then matched on the
+            primary domain. With OAuth V2 Login on, users who signed in with a Jira Data Center
+            auth provider are matched by their Jira user key and need no alias.
+          type: text
+          when: 'repl{{ and (ConfigOptionEquals "jira_data_center_enabled" "1") (ConfigOptionEquals "jira_data_center_link_method" "email") }}'
 
     - name: jira_cloud_integration
       title: Jira Cloud Integration
