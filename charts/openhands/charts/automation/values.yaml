@@ -207,6 +207,10 @@ serviceKeyFromSecret:
   name: automation-service-key
   key: automation-service-key
 
+# Existing Secret for signing the scoped callbacks from brokered Git runs.
+# Set name and key when enabling GitLab or GitHub brokered launches.
+runCallbackSigningKeyFromSecret: null
+
 # Automation webhook secret from K8s secret
 # Used to verify webhook signatures for automation events
 automationWebhookSecretFromSecret:

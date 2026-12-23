@@ -1888,7 +1888,7 @@ global:
   #
   # Requires an Enterprise image and a runtime-api image that ship the relay
   # and pod identity: set image.tag and runtime-api.image.tag to those
-  # releases explicitly. Also requires gitlab.enabled, runtime-api in this
+  # releases explicitly. Requires GitLab or a GitHub broker and runtime-api in this
   # cluster with runtime-api.podIdentity.enabled, and a CA the sandbox trusts
   # for the listener certificate (see examples/gitlab-relay.yaml).
   #
@@ -1925,6 +1925,13 @@ global:
     # nothing. Set this list here, not env.GITLAB_RELAY_ENFORCED_ORG_IDS,
     # which rendering rejects while the relay is enabled.
     enforcedOrgIds: []
+    gitEgressProxy:
+      # Explicit HTTP CONNECT proxy for authorized Git HTTPS only.
+      # Leave empty to use the Enterprise image's normal outbound path.
+      url: ""
+      # Optional existing Secret in the release namespace with ca.crt.
+      # Supply the verification bundle only. Restart the relay on rotation.
+      existingCASecret: ""
     replicas: 2
     resources:
       requests:
