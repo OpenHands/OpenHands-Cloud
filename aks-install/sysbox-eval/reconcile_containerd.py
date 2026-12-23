@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Register sysbox-runc in an AKS node's containerd 2.x config (evaluation only).
+"""Register sysbox-runc in a dedicated AKS Sysbox node's containerd 2.x config.
 
 Runs on the host of a dedicated AKS evaluation node (see README.md). It appends
 one marked block to /etc/containerd/config.toml that defines the runtime under

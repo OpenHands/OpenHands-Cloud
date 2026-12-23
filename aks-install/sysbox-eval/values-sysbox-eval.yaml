@@ -1,4 +1,4 @@
-# Evaluation only. Apply AFTER aks-install/values.yaml.tmpl output to send
+# Opt-in Sysbox values for AKS. Apply after aks-install/values.yaml.tmpl output to send
 # sandboxes to the dedicated Sysbox evaluation pool. Remove this overlay to
 # return to the runc baseline. No credentials belong in this file.
 runtime-api:

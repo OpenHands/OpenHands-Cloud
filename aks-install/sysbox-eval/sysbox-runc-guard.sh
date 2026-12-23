@@ -1,5 +1,5 @@
 #!/bin/sh
-# Evaluation only. Installed root-owned (0755) by install-sysbox-aks.sh as
+# AKS Sysbox runtime guard. Installed root-owned (0755) by install-sysbox-aks.sh as
 # /usr/local/sbin/openhands-sysbox-runc-guard and registered as the BinaryName
 # of the sysbox-runc containerd runtime. containerd's runc shim calls it for
 # every OCI runtime operation.
