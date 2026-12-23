@@ -7,7 +7,13 @@ import {
 } from "@playwright/test";
 
 import { fetchWebClientConfig } from "../utils/billing";
+import { Cleanup } from "../utils/cleanup";
 import { runUser, superAdminApiKey } from "../utils/config";
+import {
+  e2eOrgName,
+  e2eTimestamp,
+  e2eUserEmail,
+} from "../utils/org-management";
 
 /**
  * Super Admin dashboard.
@@ -31,7 +37,10 @@ import { runUser, superAdminApiKey } from "../utils/config";
  * a signed-in user who is not a Super Admin skips. Everything it creates is
  * deleted afterwards, also when a step fails.
  *
- * Emails use `example.com`: the server rejects the reserved `.test` domain.
+ * The test suspends and deletes its user, so it cannot share the member
+ * fixture user and creates its own. That user's email (`e2eUserEmail`) and
+ * the organization names (`e2eOrgName`) carry the run ID, so the global setup
+ * and teardown delete what a crashed run leaves behind.
  */
 
 interface Organization {
@@ -56,11 +65,6 @@ interface AdminUsers {
 const CONTACT_NAME = "Super Admin E2E";
 const CONTACT_EMAIL = "sa-e2e@example.com";
 
-// What the test created, so afterEach can delete it when a step fails.
-// Organizations go first: the server refuses to delete a user who is the last
-// owner of one.
-let createdOrgIds: string[] = [];
-let createdUserId: string | undefined;
 // The user this run granted Super Admin to, so afterEach revokes only that.
 let grantedSuperAdminUserId: string | undefined;
 
@@ -98,6 +102,19 @@ async function superAdminCall(
   }
 }
 
+/**
+ * Delete through the signed-in Super Admin session. A 404 counts as deleted:
+ * the test's last step deletes organization B and the user itself.
+ */
+async function deleteAsSuperAdmin(page: Page, path: string): Promise<void> {
+  const response = await page.request.delete(path);
+  if (!response.ok() && response.status() !== 404) {
+    throw new Error(
+      `DELETE ${path} failed (${response.status()} ${response.statusText()}): ${await response.text()}`,
+    );
+  }
+}
+
 /** Open a dashboard page from the desktop sidebar and wait for it. */
 async function openDashboardPage(
   page: Page,
@@ -130,6 +147,8 @@ async function openManageUser(
 test.use({ contextOptions: { reducedMotion: "reduce" } });
 
 test.describe("Super Admin dashboard @super-admin", () => {
+  const cleanup = new Cleanup();
+
   test.beforeEach(async ({ baseURL, page }, testInfo) => {
     const config = await fetchWebClientConfig(page.request);
     test.skip(
@@ -163,19 +182,11 @@ test.describe("Super Admin dashboard @super-admin", () => {
     );
   });
 
-  test.afterEach(async ({ baseURL, page }) => {
-    for (const orgId of createdOrgIds) {
-      await page.request
-        .delete(`/api/admin/organizations/${orgId}`)
-        .catch(() => undefined);
-    }
-    if (createdUserId) {
-      await page.request
-        .delete(`/api/admin/users/${createdUserId}`)
-        .catch(() => undefined);
-    }
-    createdOrgIds = [];
-    createdUserId = undefined;
+  test.afterEach(async ({ baseURL }) => {
+    // Newest-first: organization B, then the user, then organization A. The
+    // server refuses to delete a user who is the last owner of an
+    // organization, and the user only ever owns B.
+    await cleanup.run();
     // Last: the deletions above need the session to still be a Super Admin.
     if (grantedSuperAdminUserId) {
       await superAdminCall(
@@ -190,9 +201,9 @@ test.describe("Super Admin dashboard @super-admin", () => {
   test("manages organizations, Super Admins and users", async ({ page }) => {
     test.setTimeout(6 * 60_000);
 
-    const suffix = `${Date.now()}`;
-    const email = `sa-e2e+${suffix}@example.com`;
-    const orgBName = `sa-e2e-b-${suffix}`;
+    const timestamp = e2eTimestamp();
+    const email = e2eUserEmail("sa", timestamp);
+    const orgBName = e2eOrgName("super admin b", timestamp);
 
     // For the instance's first Super Admin, the setup guide's floating panel
     // starts open and can cover row actions. Collapse it whenever it shows.
@@ -208,14 +219,16 @@ test.describe("Super Admin dashboard @super-admin", () => {
         const orgA = await json<Organization>(
           await page.request.post("/api/organizations", {
             data: {
-              name: `sa-e2e-a-${suffix}`,
+              name: e2eOrgName("super admin a", timestamp),
               contact_name: CONTACT_NAME,
               contact_email: CONTACT_EMAIL,
             },
           }),
           "create organization A",
         );
-        createdOrgIds.push(orgA.id);
+        cleanup.defer(`delete organization A ${orgA.id}`, () =>
+          deleteAsSuperAdmin(page, `/api/admin/organizations/${orgA.id}`),
+        );
 
         const user = await json<ProvisionedUser>(
           await page.request.post("/api/organizations/provision-user", {
@@ -224,7 +237,9 @@ test.describe("Super Admin dashboard @super-admin", () => {
           }),
           "provision the test user",
         );
-        createdUserId = user.user_id;
+        cleanup.defer(`delete user ${user.user_id}`, () =>
+          deleteAsSuperAdmin(page, `/api/admin/users/${user.user_id}`),
+        );
         return { orgAId: orgA.id, userId: user.user_id };
       });
 
@@ -272,7 +287,9 @@ test.describe("Super Admin dashboard @super-admin", () => {
         const response = await created;
         expect(response.ok(), "create organization B").toBe(true);
         const orgB = (await response.json()) as Organization;
-        createdOrgIds.push(orgB.id);
+        cleanup.defer(`delete organization B ${orgB.id}`, () =>
+          deleteAsSuperAdmin(page, `/api/admin/organizations/${orgB.id}`),
+        );
         await expect(form).toBeHidden();
 
         const { items: users } = await json<AdminUsers>(
