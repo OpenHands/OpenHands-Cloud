@@ -224,6 +224,12 @@ spec:
           automations_configuration:
             automations_enabled: repl{{ ConfigOption "automations_enabled" | mustToJson }}
             automations_db_username: repl{{ ConfigOption "automations_db_username" | mustToJson }}
+            automations_read_db_host: repl{{ ConfigOption "automations_read_db_host" | mustToJson }}
+            automations_read_db_port: repl{{ ConfigOption "automations_read_db_port" | mustToJson }}
+            automations_read_db_ssl_mode: repl{{ ConfigOption "automations_read_db_ssl_mode" | mustToJson }}
+            automations_read_db_name: repl{{ ConfigOption "automations_read_db_name" | mustToJson }}
+            automations_read_db_username: repl{{ ConfigOption "automations_read_db_username" | mustToJson }}
+            automations_read_db_apply_grants: repl{{ ConfigOption "automations_read_db_apply_grants" | mustToJson }}
             automations_sandbox_cleanup_delay_seconds: repl{{ ConfigOption "automations_sandbox_cleanup_delay_seconds" | mustToJson }}
             automations_failure_disable_threshold: repl{{ ConfigOption "automations_failure_disable_threshold" | mustToJson }}
             automations_consecutive_failure_disable_threshold: repl{{ ConfigOption "automations_consecutive_failure_disable_threshold" | mustToJson }}
