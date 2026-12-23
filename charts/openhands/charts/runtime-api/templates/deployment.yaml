@@ -43,8 +43,8 @@ spec:
       affinity:
         {{- . | nindent 8 }}
       {{- end }}
-      {{- if or .Values.warmRuntimes.enabled .Values.ingressBase.enabled .Values.caBundle.enabled }}
       volumes:
+        {{- include "runtime-api.laminarConfigVolume" . | nindent 8 }}
         {{- if .Values.warmRuntimes.enabled }}
         - name: warm-runtimes-config
           configMap:
@@ -60,7 +60,6 @@ spec:
           configMap:
             name: {{ .Values.caBundle.name }}
         {{- end }}
-      {{- end }}
       initContainers:
       {{- include "runtime-api.dbInitContainers" . | nindent 6 }}
       containers:
@@ -128,8 +127,8 @@ spec:
           {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-          {{- if or .Values.warmRuntimes.enabled .Values.ingressBase.enabled .Values.caBundle.enabled }}
           volumeMounts:
+            {{- include "runtime-api.laminarConfigMount" . | nindent 12 }}
           {{- if .Values.warmRuntimes.enabled }}
             - name: warm-runtimes-config
               mountPath: /config
@@ -142,5 +141,4 @@ spec:
             - name: openhands-ca-bundle
               mountPath: {{ .Values.caBundle.mountPath }}
               readOnly: true
-          {{- end }}
           {{- end }}

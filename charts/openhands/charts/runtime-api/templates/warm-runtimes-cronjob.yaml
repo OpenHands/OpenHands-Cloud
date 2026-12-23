@@ -42,6 +42,7 @@ spec:
               resources:
                 {{- toYaml .Values.jobSettings.resources | nindent 16 }}
               volumeMounts:
+                {{- include "runtime-api.laminarConfigMount" . | nindent 16 }}
                 - name: warm-runtimes-config
                   mountPath: /config
                 {{- if .Values.ingressBase.enabled }}
@@ -49,6 +50,7 @@ spec:
                   mountPath: /ingress-base
                 {{- end }}
           volumes:
+            {{- include "runtime-api.laminarConfigVolume" . | nindent 12 }}
             - name: warm-runtimes-config
               configMap:
                 name: {{ .Values.warmRuntimes.configMapName }}

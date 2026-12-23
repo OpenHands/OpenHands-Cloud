@@ -157,6 +157,12 @@ The practical consequence is that this is not a rollout-scoped, one-time operati
 
 To enable organization invitation emails via Resend, set `resend.enabled: true` and create a Kubernetes secret named `resend-api-key` with key `resend-api-key` containing your Resend API key. The secret name can be overridden with `resend.auth.existingSecret`.
 
+### Laminar sandbox tracing
+
+Use the [Enterprise Analytics guide](https://docs.openhands.dev/enterprise/analytics) to configure native Laminar tracing. If Runtime API creates sandboxes in a different namespace, create the Secrets referenced by `laminar.apiKeyFromSecret` and `laminar.baseUrlFromSecret` in that namespace as well.
+
+If you provide Laminar variables explicitly in the application or agent-server environment, the chart leaves sandbox export under your existing configuration. Use the `laminar` settings for automatic wiring.
+
 ### Laminar ClickHouse diagnostics
 
 When Laminar analytics is enabled, the chart applies bounded retention to
