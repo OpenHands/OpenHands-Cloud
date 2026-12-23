@@ -12,7 +12,7 @@ import {
   type LoginFlow,
 } from "../utils/auth-helpers";
 import { fetchWebClientConfig } from "../utils/billing";
-import { newUserCredentials, runUser } from "../utils/config";
+import { newUserCredentials, runUser, superAdminApiKey } from "../utils/config";
 
 /**
  * Login page and sign-in round trip, once per login flow.
@@ -63,6 +63,74 @@ function recordAppNavigations(page: Page, appOrigin: string): string[] {
     }
   });
   return paths;
+}
+
+interface RecordedLogin {
+  first_login_at: string | null;
+  last_login_at: string | null;
+}
+
+interface UserUsagePage {
+  items: Array<RecordedLogin & { user_id: string }>;
+  has_more: boolean;
+}
+
+/** The server sends naive UTC timestamps; read them as UTC. */
+function parseUtc(timestamp: string | null): Date {
+  expect(timestamp, "login timestamp").toBeTruthy();
+  const value = timestamp as string;
+  return new Date(/(Z|[+-]\d\d:\d\d)$/.test(value) ? value : `${value}Z`);
+}
+
+/**
+ * The signed-in user's login timestamps, from the first of their orgs whose
+ * ``GET /api/organizations/{org_id}/conversations/user-usage`` lists them.
+ * The report lists only users with conversations in the org, and the user
+ * may hold only the member role there, so it is read with the Super Admin key.
+ */
+async function lastRecordedLogin(
+  page: Page,
+  baseURL: string,
+): Promise<RecordedLogin> {
+  const orgsResponse = await page.request.get("/api/organizations");
+  expect(orgsResponse.ok()).toBe(true);
+  const { items: orgs, current_org_id: currentOrgId } =
+    (await orgsResponse.json()) as {
+      items: Array<{ id: string }>;
+      current_org_id: string | null;
+    };
+  expect(currentOrgId, "current_org_id").toBeTruthy();
+  const meResponse = await page.request.get(
+    `/api/organizations/${currentOrgId}/me`,
+  );
+  expect(meResponse.ok()).toBe(true);
+  const { user_id: userId } = (await meResponse.json()) as { user_id: string };
+
+  const headers = { Authorization: `Bearer ${superAdminApiKey()}` };
+  for (const org of orgs) {
+    for (let offset = 0; ; ) {
+      const url = new URL(
+        `api/organizations/${org.id}/conversations/user-usage`,
+        baseURL,
+      );
+      url.searchParams.set("limit", "2000");
+      url.searchParams.set("offset", String(offset));
+      const response = await fetch(url, { headers });
+      expect(response.ok, `user-usage for org ${org.id}`).toBe(true);
+      const usage = (await response.json()) as UserUsagePage;
+      const row = usage.items.find((item) => item.user_id === userId);
+      if (row) {
+        return row;
+      }
+      if (!usage.has_more) {
+        break;
+      }
+      offset += usage.items.length;
+    }
+  }
+  throw new Error(
+    `no org usage report lists user ${userId}; checked ${orgs.length} orgs`,
+  );
 }
 
 test.describe("legacy login @login @oauth-v1", () => {
@@ -130,8 +198,13 @@ test.describe("OAuth V2 login @login @oauth-v2", () => {
 
   test("signs in through /oauth/{id}/login and /oauth/{id}/callback", async ({
     page,
+    baseURL,
   }) => {
     const creds = newUserCredentials();
+    // The server's clock, so runner clock skew cannot affect the comparison.
+    const serverClock = await page.request.get("/oauth/idp-providers");
+    const signInStartedAt = new Date(serverClock.headers().date ?? NaN);
+    expect(signInStartedAt.getTime()).not.toBeNaN();
     await page.goto("/");
     const option = page.getByRole("link", { name: GITHUB_LOGIN });
     await expect(option).toBeVisible({ timeout: 30_000 });
@@ -146,5 +219,16 @@ test.describe("OAuth V2 login @login @oauth-v2", () => {
 
     expect(appPaths).toContain(`/oauth/${providerId}/login`);
     expect(appPaths).toContain(`/oauth/${providerId}/callback`);
+
+    await test.step("the org usage report records the sign-in", async () => {
+      const login = await lastRecordedLogin(page, baseURL || "");
+      expect(login.first_login_at).toBeTruthy();
+      expect(parseUtc(login.last_login_at).getTime()).toBeGreaterThanOrEqual(
+        signInStartedAt.getTime(),
+      );
+      expect(parseUtc(login.first_login_at).getTime()).toBeLessThanOrEqual(
+        parseUtc(login.last_login_at).getTime(),
+      );
+    });
   });
 });
