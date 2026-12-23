@@ -10,6 +10,7 @@ metadata:
     app.kubernetes.io/component: laminar-clickhouse-diagnostics
 spec:
   schedule: {{ $cleanup.schedule | default "7 * * * *" | quote }}
+  suspend: false
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 1

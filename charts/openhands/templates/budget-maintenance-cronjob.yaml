@@ -9,6 +9,7 @@ metadata:
     app: {{ .Release.Name }}-budget-maintenance
 spec:
   schedule: {{ .Values.budgetMaintenance.schedule | quote }}
+  suspend: false
   concurrencyPolicy: {{ .Values.budgetMaintenance.concurrencyPolicy }}
   failedJobsHistoryLimit: {{ .Values.budgetMaintenance.failedJobsHistoryLimit }}
   successfulJobsHistoryLimit: {{ .Values.budgetMaintenance.successfulJobsHistoryLimit }}
