@@ -657,15 +657,23 @@ async function handleGithubLoginPage(
   await page.locator('input[type="submit"][value="Sign in"]').click();
 }
 
+const TOTP_WINDOW_SECONDS = 30;
+const TOTP_SAFE_OFFSET_SECONDS = 5;
+const TOTP_AUTO_SUBMIT_WAIT_MS = 10_000;
+const TOTP_ATTEMPTS = 2;
+
 /**
  * Handle GitHub 2FA if enabled.
  *
  * GitHub rejects TOTP codes that have already been used within the same
- * 30-second window. On Playwright retries (which re-run the whole login flow),
- * the same code would be generated again and rejected. To avoid this, we
- * wait until we're in a fresh TOTP window before generating the code.
+ * 30-second window. Two things can resubmit a spent code: a Playwright retry
+ * that re-runs the whole login flow, and a Verify click on a form GitHub's own
+ * script already auto-submitted. We avoid the first by waiting for a fresh
+ * TOTP window before generating a code, and the second by giving the
+ * auto-submit time to land before clicking. If GitHub still reports the code
+ * as spent, we retry once with a code from the next window.
  */
-async function handle2FA(page: Page, totpSecret: string): Promise<void> {
+export async function handle2FA(page: Page, totpSecret: string): Promise<void> {
   // Check if 2FA page appears
   const otpField = page.locator('input[name="app_otp"]');
   const isOtpVisible = await otpField
@@ -676,30 +684,21 @@ async function handle2FA(page: Page, totpSecret: string): Promise<void> {
   if (isOtpVisible) {
     console.log("2FA required, generating TOTP code...");
 
-    // Wait for a fresh TOTP window to avoid reuse errors on retry. TOTP codes
-    // are 30 seconds long, so we wait until we're at least 5 seconds into a
-    // new window to give plenty of time before it expires.
-    await waitForFreshTotpWindow();
-
-    const totpCode = await generateTOTP(totpSecret);
-    await otpField.fill(totpCode);
-
-    // After filling the code, GitHub's JS usually auto-submits the form.
-    // Sometimes it does not — in that case we must click the "Verify" button
-    // ourselves. Detect the race by waiting briefly for the URL to navigate
-    // off the two-factor page; if it doesn't, click Verify. The two-factor
-    // page lives at /sessions/two-factor (e.g. /sessions/two-factor/app), so
-    // key the wait on that path rather than "authenticate".
-    const isStillOn2FAPage = await page
-      .waitForURL((url) => !url.toString().includes("/sessions/two-factor"), {
-        timeout: 3_000,
-      })
-      .then(() => false)
-      .catch(() => true);
-
-    if (isStillOn2FAPage) {
-      console.log("2FA page did not auto-navigate, clicking Verify...");
-      await page.getByRole("button", { name: "Verify" }).click();
+    let settled = false;
+    for (let attempt = 1; attempt <= TOTP_ATTEMPTS && !settled; attempt++) {
+      const accepted = await submitTotpCode(page, otpField, totpSecret);
+      // The 2FA reminder page shares this URL, so no code field means the code was accepted.
+      settled = accepted || !(await otpField.isVisible());
+      if (!settled && attempt < TOTP_ATTEMPTS) {
+        console.log("2FA code not accepted, retrying in the next window...");
+        await waitForNextTotpWindow();
+      }
+    }
+    if (!settled) {
+      throw new Error(
+        `GitHub did not accept the 2FA code after ${TOTP_ATTEMPTS} attempts; ` +
+          `last URL was ${describeUrlWithoutValues(page.url())}`,
+      );
     }
   }
 
@@ -708,18 +707,68 @@ async function handle2FA(page: Page, totpSecret: string): Promise<void> {
 }
 
 /**
+ * Enter a TOTP code and submit it. Returns true once the page leaves the
+ * two-factor URL.
+ */
+async function submitTotpCode(
+  page: Page,
+  otpField: Locator,
+  totpSecret: string,
+): Promise<boolean> {
+  // The two-factor page lives at /sessions/two-factor (e.g.
+  // /sessions/two-factor/app), so key the wait on that path.
+  const leftTwoFactorPage = () =>
+    page
+      .waitForURL((url) => !url.toString().includes("/sessions/two-factor"), {
+        timeout: TOTP_AUTO_SUBMIT_WAIT_MS,
+      })
+      .then(() => true)
+      .catch(() => false);
+
+  await waitForFreshTotpWindow();
+  await otpField.fill(await generateTOTP(totpSecret));
+
+  // GitHub's JS usually auto-submits the form after the code is filled.
+  if (await leftTwoFactorPage()) {
+    return true;
+  }
+
+  // Clicking Verify only helps while the code is unsubmitted. A spent code
+  // stays on the page with an error, and the 2FA reminder page has no field.
+  if (
+    !(await otpField.isVisible()) ||
+    (await page.getByText(/already been used or is too old/i).isVisible())
+  ) {
+    return false;
+  }
+
+  console.log("2FA page did not auto-navigate, clicking Verify...");
+  await page.getByRole("button", { name: "Verify" }).click();
+  return leftTwoFactorPage();
+}
+
+/**
+ * Wait until the next 30-second TOTP window, plus the safe offset, so the next
+ * generated code differs from one that was already spent.
+ */
+async function waitForNextTotpWindow(): Promise<void> {
+  const secondsIntoWindow = Math.floor(Date.now() / 1000) % TOTP_WINDOW_SECONDS;
+  const waitMs =
+    (TOTP_WINDOW_SECONDS - secondsIntoWindow + TOTP_SAFE_OFFSET_SECONDS) * 1000;
+  await new Promise((resolve) => setTimeout(resolve, waitMs));
+}
+
+/**
  * Wait until we're in a fresh TOTP window (at least 5 seconds into a new
  * 30-second period). This prevents "code already used" errors on retries.
  */
 async function waitForFreshTotpWindow(): Promise<void> {
-  const TOTP_WINDOW_SECONDS = 30;
-  const SAFE_OFFSET_SECONDS = 5;
   const now = Date.now();
   const epochSeconds = Math.floor(now / 1000);
   const secondsIntoWindow = epochSeconds % TOTP_WINDOW_SECONDS;
 
-  if (secondsIntoWindow < SAFE_OFFSET_SECONDS) {
-    const waitMs = (SAFE_OFFSET_SECONDS - secondsIntoWindow) * 1000;
+  if (secondsIntoWindow < TOTP_SAFE_OFFSET_SECONDS) {
+    const waitMs = (TOTP_SAFE_OFFSET_SECONDS - secondsIntoWindow) * 1000;
     console.log(
       `Waiting ${waitMs}ms for a fresh TOTP window (currently ${secondsIntoWindow}s into window)...`,
     );

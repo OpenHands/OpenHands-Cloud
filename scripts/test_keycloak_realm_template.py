@@ -9,6 +9,7 @@ import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -248,6 +249,187 @@ def test_sso_session_jq_filter_rewrites_realm_lifetimes() -> None:
     assert realm["ssoSessionMaxLifespan"] == 2592000
 
 
+EVENT_SETTINGS = (
+    "eventsEnabled",
+    "eventsExpiration",
+    "eventsListeners",
+    "enabledEventTypes",
+    "adminEventsEnabled",
+    "adminEventsDetailsEnabled",
+)
+
+
+def test_new_realms_save_failed_logins_for_a_week() -> None:
+    """The Audit Log reads the failed sign-ins from the events Keycloak saves."""
+    realm = json.loads(REALM_TEMPLATE.read_text(encoding="utf-8"))
+
+    assert realm["eventsEnabled"] is True
+    assert realm["enabledEventTypes"] == ["LOGIN_ERROR"]
+    assert realm["eventsExpiration"] == 7 * 24 * 60 * 60
+
+
+@pytest.fixture
+def keycloak_realm():
+    """A Keycloak that serves one realm and applies the settings it is sent."""
+    realm = SimpleNamespace(settings={}, read_status=200, updates=[])
+
+    class RealmHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = json.dumps(realm.settings).encode()
+            self.send_response(realm.read_status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_PUT(self) -> None:
+            update = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            realm.updates.append(update)
+            realm.settings.update(update)
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RealmHandler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    realm.url = f"http://127.0.0.1:{server.server_port}/admin/realms/allhands"
+    try:
+        yield realm
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def update_realm_settings(tmp_path: Path, keycloak_realm: SimpleNamespace) -> dict:
+    """Run the config script's realm settings update and return what it sends."""
+    for executable in ("jq", "curl"):
+        if shutil.which(executable) is None:
+            pytest.skip(f"{executable} not available")
+
+    script_template = KEYCLOAK_CONFIG_SCRIPT.read_text(encoding="utf-8")
+    helpers = "".join(
+        f"{name}() {{\n{shell_function_body(script_template, name)}}}\n"
+        for name in ("keycloak_api_call", "keycloak_get_optional")
+    )
+    update = re.search(
+        r"(?ms)^ *# 1\. Update realm-level settings only.*?"
+        r'echo "  Updated realm settings\."\n',
+        script_template,
+    )
+    assert update, (
+        "Could not find the realm settings update in keycloak-config-script.yaml"
+    )
+    script = (
+        "set -e\n"
+        "ACCESS_TOKEN=test\n"
+        f"{helpers}"
+        "KC_REALM=$1\n"
+        "REALM_JSON=$2\n"
+        'AUTH="-H \\"Authorization: Bearer $ACCESS_TOKEN\\""\n'
+        'CT="-H \\"Content-Type: application/json\\""\n'
+        f"{update.group()}"
+    )
+    sent_before = len(keycloak_realm.updates)
+
+    result = subprocess.run(
+        [
+            "sh",
+            "-c",
+            # The script uses fixed /tmp files. Keep parallel tests apart.
+            script.replace("/tmp/", f"{tmp_path}/"),
+            "sh",
+            keycloak_realm.url,
+            str(REALM_TEMPLATE),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(keycloak_realm.updates) == sent_before + 1
+    return keycloak_realm.updates[-1]
+
+
+def event_settings(update: dict) -> dict:
+    return {name: update[name] for name in EVENT_SETTINGS if name in update}
+
+
+def test_realm_update_turns_on_saved_failed_logins_once(
+    tmp_path: Path, keycloak_realm: SimpleNamespace
+) -> None:
+    # Arrange: a realm from an earlier chart, which never saved events.
+    keycloak_realm.settings = {
+        "realm": "allhands",
+        "eventsEnabled": False,
+        "eventsListeners": ["jboss-logging"],
+        "enabledEventTypes": [],
+        "adminEventsEnabled": False,
+        "adminEventsDetailsEnabled": False,
+    }
+
+    # Act
+    first = update_realm_settings(tmp_path, keycloak_realm)
+    second = update_realm_settings(tmp_path, keycloak_realm)
+
+    # Assert: the next update leaves the settings to the admin.
+    assert event_settings(first) == {
+        "eventsEnabled": True,
+        "enabledEventTypes": ["LOGIN_ERROR"],
+        "eventsExpiration": 604800,
+    }
+    assert event_settings(second) == {}
+
+
+@pytest.mark.parametrize(
+    "chosen",
+    [
+        {
+            "eventsEnabled": True,
+            "enabledEventTypes": ["LOGIN", "LOGIN_ERROR"],
+            "eventsExpiration": 2592000,
+            "adminEventsEnabled": True,
+        },
+        {
+            "eventsEnabled": False,
+            "enabledEventTypes": ["LOGIN_ERROR"],
+            "eventsExpiration": 604800,
+        },
+        {"eventsEnabled": False, "enabledEventTypes": [], "eventsExpiration": 86400},
+    ],
+    ids=["saved events on", "saved events off again", "only an expiration"],
+)
+def test_realm_update_keeps_the_event_settings_an_admin_chose(
+    tmp_path: Path, keycloak_realm: SimpleNamespace, chosen: dict
+) -> None:
+    # Arrange
+    keycloak_realm.settings = {"realm": "allhands", **chosen}
+
+    # Act
+    update = update_realm_settings(tmp_path, keycloak_realm)
+
+    # Assert
+    assert event_settings(update) == {}
+
+
+def test_realm_update_sends_no_event_settings_for_a_realm_it_cannot_read(
+    tmp_path: Path, keycloak_realm: SimpleNamespace
+) -> None:
+    # Arrange
+    keycloak_realm.read_status = 500
+
+    # Act
+    update = update_realm_settings(tmp_path, keycloak_realm)
+
+    # Assert
+    assert event_settings(update) == {}
+
+
 def test_keycloak_error_guard_catches_missing_error_message() -> None:
     script_template = """\
     keycloak_api_call() {
@@ -264,27 +446,19 @@ def test_keycloak_error_guard_catches_missing_error_message() -> None:
         assert_keycloak_api_call_detects_error_message(script_template)
 
 
-def test_realm_template_uses_laminar_web_host_variable() -> None:
-    """The realm template must use $LAMINAR_WEB_HOST instead of hardcoded laminar URLs.
-
-    This allows customers with custom Laminar domains to configure the redirect
-    URLs correctly without being reset on pod restarts.
-    """
-    realm_template = REALM_TEMPLATE.read_text(encoding="utf-8")
-    assert "$LAMINAR_WEB_HOST" in realm_template, (
-        "Realm template must use $LAMINAR_WEB_HOST variable for laminar redirect URLs"
+def test_application_client_and_default_realm_roles() -> None:
+    realm = json.loads(REALM_TEMPLATE.read_text())
+    app = next(c for c in realm["clients"] if c["clientId"] == "$KEYCLOAK_CLIENT_ID")
+    assert not app["fullScopeAllowed"]
+    assert all("/api/auth/callback/keycloak" not in uri for uri in app["redirectUris"])
+    default = next(
+        r for r in realm["roles"]["realm"] if r["name"] == realm["defaultRole"]["name"]
     )
-    # Ensure the hardcoded laminar.$WEB_HOST pattern is not present
-    assert "laminar.$WEB_HOST" not in realm_template, (
-        "Realm template must not use hardcoded 'laminar.$WEB_HOST' pattern"
-    )
-
-
-def test_keycloak_config_script_includes_laminar_web_host_in_envsubst() -> None:
-    """The keycloak config script must include LAMINAR_WEB_HOST in envsubst."""
-    script_template = KEYCLOAK_CONFIG_SCRIPT.read_text(encoding="utf-8")
-    assert "$LAMINAR_WEB_HOST" in script_template, (
-        "keycloak-config-script.yaml must include $LAMINAR_WEB_HOST in envsubst"
+    grants = default["composites"]["client"]
+    assert "read-token" not in grants.get("broker", [])
+    assert "impersonation" not in grants.get("realm-management", [])
+    assert not any(
+        p.get("addReadTokenRoleOnCreate") for p in realm["identityProviders"]
     )
 
 

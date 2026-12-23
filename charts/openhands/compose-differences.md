@@ -18,6 +18,7 @@ These change what a user sees or can do. Each one is either fixed in Helm or giv
 | `ENABLE_INTEGRATED_IDP` | Compose uses the app's built-in password login. Helm uses Keycloak. | Production installs sign in through Keycloak for SSO. Compose uses a built-in login for one evaluator. |
 | `ENABLE_LEGACY_LITELLM` | Compose: each user brings an LLM key; no LiteLLM proxy. Helm: the LiteLLM proxy is on, with budgets. | Production installs use the LiteLLM proxy for managed models and budgets. Compose has each user bring a key. |
 | `RATE_LIMITING_ENABLED` | Compose turns rate limiting off. Helm leaves it on. | Production installs keep rate limiting on. Compose turns it off for one evaluator. |
+| `FORWARDED_ALLOW_IPS` | Compose trusts forwarded headers from the private ranges (`10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`). Helm trusts none, so behind an ingress controller the audit log and the per-IP rate limit see the controller's address. | The chart cannot know the ingress controller's addresses. The private ranges also cover sandbox pods, which could then forge the recorded address. Set `env.FORWARDED_ALLOW_IPS` to the controller's addresses. See "Client IP Addresses" in the chart README. |
 
 ## Not compared
 
@@ -47,7 +48,7 @@ Helm runs on Kubernetes and Compose runs on one Docker host, so these connect di
 - LiteLLM proxy connection: `LITE_LLM_API_KEY`, `LITE_LLM_API_URL`, `LITE_LLM_TEAM_ID`, `OPENHANDS_PROVIDER_BASE_URL`
 - Log format for the cluster log collector: `LOG_JSON`, `LOG_JSON_LEVEL_KEY`
 - Compose selects its Azure DevOps service implementation explicitly. Helm leaves the setting unset: `OPENHANDS_AZURE_DEVOPS_DEFAULT_SERVICE_CLS`
-- Server class and integration wiring: `OH_RESOLVER_LABEL`, `OPENHANDS_CONFIG_CLS`, `OPENHANDS_GITHUB_SERVICE_CLS`, `OPENHANDS_GITLAB_SERVICE_CLS`
+- Server class and integration wiring: `OPENHANDS_CONFIG_CLS`, `OPENHANDS_GITHUB_SERVICE_CLS`, `OPENHANDS_GITLAB_SERVICE_CLS`
 - Sandbox runtime: Kubernetes runtime API in Helm, local Docker in Compose: `OH_SANDBOX_SPEC_DEFAULT_SPEC_NAME`, `OH_SANDBOX_SPEC_KIND`, `OH_SANDBOX_WEB_URL`, `RUNTIME`, `RUNTIME_URL_PATTERN`, `SANDBOX_API_KEY`, `SANDBOX_CONTAINER_URL_PATTERN`, `SANDBOX_DOCKER_NETWORK`, `SANDBOX_HOST_PORT`, `SANDBOX_INTERNAL_URL`, `SANDBOX_PAUSE_ON_SHUTDOWN`, `SANDBOX_REMOTE_RUNTIME_API_TIMEOUT`, `SANDBOX_REMOTE_RUNTIME_API_URL`
 - Redis connection: `REDIS_HOST`, `REDIS_PASSWORD`, `REDIS_PORT`
 - Migrations: an init container in Helm, app startup in Compose: `RUN_MIGRATIONS_ON_STARTUP`

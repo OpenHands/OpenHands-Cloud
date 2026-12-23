@@ -12,7 +12,7 @@ image:
   repository: ghcr.io/openhands/enterprise-server
   # You must use a stable, semver tag. Do not use sha-based tags.
   # If you are hotfixing, you MUST create a patch release and use the semver tag.
-  tag: 1.113.0
+  tag: 1.116.2
 
 # OpenHands Enterprise license from Customer Center. Set a license key, or an
 # offline license file if this install can't reach Customer Center. An upcoming
@@ -156,6 +156,15 @@ env:
   EMAIL_CHANGE_ENABLED: "false"
   OH_WEB_CLIENT_EMAIL_CHANGE_ENABLED: "false"
   HIDE_PERSONAL_WORKSPACES: "true"
+  # Proxies whose X-Forwarded-For and X-Forwarded-Proto headers the app
+  # trusts. Unset by default: the app records the address that connects to it,
+  # which behind an ingress controller is the controller's. To record the
+  # caller's address in the audit log and the per-IP rate limit, set this to
+  # your ingress controller's addresses. Any workload in the range that can
+  # reach the app directly can then choose the recorded address, so do not
+  # trust a range that sandbox pods share. See "Client IP Addresses" in the
+  # README.
+  # FORWARDED_ALLOW_IPS: "10.42.0.0/24"
   SANDBOX_REMOTE_RUNTIME_API_TIMEOUT: "60"
   # How the app addresses a sandbox. Must agree with the runtime-api's
   # RUNTIME_BASE_URL / RUNTIME_URL_SEPARATOR pair below, which is what names
@@ -179,7 +188,12 @@ env:
 agentServerEnv: {}
 
 integrations:
-  resolverLabel: "openhands"
+  # Issue label and @mention that start OpenHands on issues and pull requests
+  # (OH_RESOLVER_LABEL). The label is managed on Super Admin > Instance
+  # Settings, where it is "openhands" until a Super Admin changes it. A value
+  # set here only sets the label while none is saved there. Once a label is
+  # saved, a change here has no effect.
+  resolverLabel: ""
 
 # Object storage for conversation/session files. Always a durable object
 # store: any S3-compatible store (AWS S3, the bundled MinIO, R2, ...) or GCS.
@@ -520,7 +534,7 @@ keycloak:
   image:
     registry: ghcr.io
     repository: openhands/third-party-images/keycloak
-    tag: 26.8.2-debian-12-oh2
+    tag: 26.8.3-debian-12-oh1
   # Parent-chart pre-upgrade hook (not consumed by the Keycloak subchart): when
   # the upgrade changes the Keycloak version, copy the database to
   # <database>_backup_<old version> on the same server before Keycloak migrates
@@ -557,6 +571,8 @@ keycloak:
   # keycloak-admin and keycloak-realm secrets) at that external server, and set
   # this to true.
   provisionRealm: false
+  # On an externally managed realm, reconcile only application client permissions.
+  reconcileClientPermissions: false
   # Parent-chart realm settings (not consumed by the Keycloak subchart),
   # applied by the keycloak-config init container on create and on every
   # update, so changes take effect on a live install.
@@ -687,17 +703,20 @@ laminar:
 
   # Upstream laminar runs its Redis cache on valkey/valkey:latest (Debian), which
   # moves on every pull and carries OS findings with fixes available. Pin the
-  # same Valkey release on the Alpine base. The cache has no persistent volume.
+  # same Valkey release on the Alpine base, rebuilt in OpenHands/third-party-images
+  # with Alpine security updates. The cache has no persistent volume.
   #
   # Upstream laminar defaults ClickHouse to 25.10, which is out of support and
   # no longer rebuilt with OS security fixes. 26.3 is the oldest supported LTS.
   images:
     redis:
-      tag: "9.1.2-alpine"
+      repository: "ghcr.io/openhands/third-party-images/valkey"
+      tag: "9.1.2-alpine-oh2"
     clickhouse:
       tag: "26.3-alpine"
     curl:
-      tag: "8.23.0"
+      repository: "ghcr.io/openhands/third-party-images/curl"
+      tag: "8.23.0-oh2"
 
   clickhouse:
     diagnostics:
@@ -983,7 +1002,7 @@ postgresql:
   image:
     registry: ghcr.io
     repository: openhands/third-party-images/postgresql
-    tag: 16.15.0-debian-12-oh2
+    tag: 16.15.0-debian-12-oh3
   auth:
     username: postgres
     existingSecret: postgres-password
@@ -1024,7 +1043,7 @@ redis:
   image:
     registry: ghcr.io
     repository: openhands/third-party-images/redis
-    tag: 7.4.12-debian-12-oh1
+    tag: 7.4.12-debian-12-oh2
   architecture: standalone
   auth:
     enabled: true
@@ -1249,6 +1268,18 @@ sandboxNetworkPolicy:
   #   ports:
   #     - protocol: TCP
   #       port: 443
+
+# Ingress NetworkPolicy for the pods that run the app (openhands,
+# openhands-integrations, and openhands-mcp). When enabled, every pod except a
+# sandbox can connect to them. A sandbox then reaches the app only through the
+# ingress controller and cannot send its own X-Forwarded-For.
+# See "Client IP Addresses" in the README.
+#
+# Off by default because it also blocks callers that are not pods, such as an
+# ingress controller on the host network or a load balancer that targets pod
+# IPs.
+appNetworkPolicy:
+  enabled: false
 
 # Secret Proxy (beta). Off by default. When enabled, the chart deploys a
 # managed Iron Proxy 0.61.0 (a ClusterIP Deployment) that syncs its policy from
@@ -1828,7 +1859,7 @@ global:
   # either of those for per-use exceptions; set it here to move them together.
   agentServerImage:
     repository: ghcr.io/openhands/agent-server
-    tag: 1.68.0-python
+    tag: 1.73.1-python
   # Fusey-enabled variant of the agent-server image, used by the derived fuse
   # warm pool (runtime-api warmRuntimes.fuse). Its tag is not pinned separately:
   # it is <agentServerImage.tag>-fusey<version>, so it cannot drift from the

@@ -168,6 +168,12 @@ spec:
       # Empty by default: unset, this is a no-op.
       SUPER_ADMIN_EMAILS: 'repl{{ ConfigOption "super_admin_emails" }}'
 
+    # FORWARDED_ALLOW_IPS above covers the pod network, which sandboxes share
+    # with Traefik. A sandbox that connected to the app directly could set the
+    # address the audit log records, so only other pods may connect.
+    appNetworkPolicy:
+      enabled: true
+
     integrations:
       resolverLabel: 'repl{{ ConfigOption "openhands_resolver_label" }}'
 
@@ -631,7 +637,7 @@ spec:
     # redis, jwt, keycloak, litellm, sandbox, plugin-directory, automation); then
     # auth/integration secrets (bitbucket DC, jira DC, github, gitlab, slack, laminar);
     # then the license.
-    secretsChecksum: 'repl{{ sha256sum (printf "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s" (ConfigOption "anthropic_api_key") (ConfigOption "openai_api_key") (ConfigOption "google_gemini_api_key") (ConfigOption "deepseek_api_key") (ConfigOption "mistral_api_key") (ConfigOption "azure_api_key") (ConfigOption "azure_ai_api_key") (ConfigOption "azure_client_secret") (ConfigOption "groq_api_key") (ConfigOption "openrouter_api_key") (ConfigOption "aws_secret_access_key") (ConfigOption "custom_api_key") (ConfigOption "admin_password") (ConfigOption "postgres_password") (ConfigOption "redis_password") (ConfigOption "jwt_secret") (ConfigOption "keycloak_admin_password") (ConfigOption "keycloak_admin_ui_password") (ConfigOption "keycloak_client_secret") (ConfigOption "litellm_api_key") (ConfigOption "litellm_admin_password") (ConfigOption "litellm_salt_key") (ConfigOption "default_api_key") (ConfigOption "sandbox_api_key") (ConfigOption "keycloak_smtp_password") (ConfigOption "smtp_username") (ConfigOption "smtp_password") (ConfigOption "plugin_directory_identity_shared_secret") (ConfigOption "plugin_directory_session_secret") (ConfigOption "automation_service_key") (ConfigOption "automation_webhook_secret") (ConfigOption "automation_git_sync_secret") (ConfigOption "automation_kv_secret") (ConfigOption "automations_db_password") (ConfigOption "bitbucket_data_center_client_secret") (ConfigOption "bitbucket_data_center_bot_token") (ConfigOption "azure_devops_client_secret") (ConfigOption "azure_devops_webhook_secret") (ConfigOption "jira_data_center_client_secret") (ConfigOption "jira_data_center_service_account_email") (ConfigOption "jira_data_center_service_account_pat") (ConfigOption "github_oauth_client_secret") (ConfigOption "github_app_webhook_secret") (ConfigOption "gitlab_oauth_client_secret") (ConfigOption "slack_client_secret") (ConfigOption "slack_signing_secret") (ConfigOption "external_postgres_password") (ConfigOption "custom_sandbox_image_registry_password") (ConfigOption "laminar_project_api_key") (ConfigOption "license_key") (ConfigOption "offline_license")) }}'
+    secretsChecksum: 'repl{{ sha256sum (printf "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s" (ConfigOption "anthropic_api_key") (ConfigOption "openai_api_key") (ConfigOption "google_gemini_api_key") (ConfigOption "deepseek_api_key") (ConfigOption "mistral_api_key") (ConfigOption "azure_api_key") (ConfigOption "azure_ai_api_key") (ConfigOption "azure_client_secret") (ConfigOption "groq_api_key") (ConfigOption "openrouter_api_key") (ConfigOption "aws_secret_access_key") (ConfigOption "custom_api_key") (ConfigOption "admin_password") (ConfigOption "postgres_password") (ConfigOption "redis_password") (ConfigOption "jwt_secret") (ConfigOption "keycloak_admin_password") (ConfigOption "keycloak_admin_ui_password") (ConfigOption "keycloak_client_secret") (ConfigOption "laminar_oidc_client_secret") (ConfigOption "litellm_api_key") (ConfigOption "litellm_admin_password") (ConfigOption "litellm_salt_key") (ConfigOption "default_api_key") (ConfigOption "sandbox_api_key") (ConfigOption "keycloak_smtp_password") (ConfigOption "smtp_username") (ConfigOption "smtp_password") (ConfigOption "plugin_directory_identity_shared_secret") (ConfigOption "plugin_directory_session_secret") (ConfigOption "automation_service_key") (ConfigOption "automation_webhook_secret") (ConfigOption "automation_git_sync_secret") (ConfigOption "automation_kv_secret") (ConfigOption "automations_db_password") (ConfigOption "bitbucket_data_center_client_secret") (ConfigOption "bitbucket_data_center_bot_token") (ConfigOption "azure_devops_client_secret") (ConfigOption "azure_devops_webhook_secret") (ConfigOption "jira_data_center_client_secret") (ConfigOption "jira_data_center_service_account_email") (ConfigOption "jira_data_center_service_account_pat") (ConfigOption "github_oauth_client_secret") (ConfigOption "github_app_webhook_secret") (ConfigOption "gitlab_oauth_client_secret") (ConfigOption "slack_client_secret") (ConfigOption "slack_signing_secret") (ConfigOption "external_postgres_password") (ConfigOption "custom_sandbox_image_registry_password") (ConfigOption "laminar_project_api_key") (ConfigOption "license_key") (ConfigOption "offline_license")) }}'
     bitbucketDataCenter:
       enabled: repl{{ ConfigOptionEquals "bitbucket_data_center_auth_enabled" "1" }}
       host: 'repl{{ ConfigOption "bitbucket_data_center_domain" }}'
@@ -1249,7 +1255,8 @@ spec:
           LITELLM_DEFAULT_MODEL: 'litellm_proxy/repl{{ $first := "" }}repl{{ range $raw := splitList "\n" (ConfigOption "openrouter_models" | replace "\r" "\n" | replace "," "\n") }}repl{{ $m := trim $raw }}repl{{ if and $m (not $first) }}repl{{ $first = $m }}repl{{ end }}repl{{ end }}repl{{ $first }}'
         litellm-helm:
           proxy_config:
-            model_list: repl{{ $models := list }}repl{{ $seen := dict }}repl{{ range $raw := splitList "\n" (ConfigOption "openrouter_models" | replace "\r" "\n" | replace "," "\n") }}repl{{ $m := trim $raw }}repl{{ if and $m (not (hasKey $seen $m)) }}repl{{ $seen = set $seen $m true }}repl{{ $models = append $models (dict "model_name" $m "litellm_params" (dict "model" (printf "openrouter/%s" $m) "api_key" "os.environ/OPENROUTER_API_KEY")) }}repl{{ end }}repl{{ end }}repl{{ if and $models (not (hasKey $seen "claude-sonnet-4-5-20250929")) }}repl{{ $models = append $models (dict "model_name" "claude-sonnet-4-5-20250929" "litellm_params" (index (index $models 0) "litellm_params") "model_info" (dict "openhands_hidden" true "openhands_canonical" (index (index $models 0) "model_name"))) }}repl{{ end }}repl{{ $models | mustToJson }}
+            # LiteLLM assumes a 200k context window for OpenRouter Claude routes it does not list.
+            model_list: repl{{ $models := list }}repl{{ $out := dict "anthropic/claude-opus-4.6" 128000 "anthropic/claude-opus-4.7" 128000 "anthropic/claude-opus-4.8" 128000 "anthropic/claude-opus-5" 128000 "anthropic/claude-opus-5.5" 128000 "anthropic/claude-opus-5.6" 128000 "anthropic/claude-sonnet-4.6" 128000 "anthropic/claude-sonnet-5" 128000 "anthropic/claude-sonnet-5.5" 128000 "anthropic/claude-sonnet-5.6" 128000 "anthropic/claude-sonnet-4.5" 64000 }}repl{{ $seen := dict }}repl{{ range $raw := splitList "\n" (ConfigOption "openrouter_models" | replace "\r" "\n" | replace "," "\n") }}repl{{ $m := trim $raw }}repl{{ if and $m (not (hasKey $seen $m)) }}repl{{ $seen = set $seen $m true }}repl{{ $e := dict "model_name" $m "litellm_params" (dict "model" (printf "openrouter/%s" $m) "api_key" "os.environ/OPENROUTER_API_KEY") }}repl{{ if hasKey $out $m }}repl{{ $_ := set $e "model_info" (dict "max_input_tokens" 1000000 "max_output_tokens" (index $out $m)) }}repl{{ end }}repl{{ $models = append $models $e }}repl{{ end }}repl{{ end }}repl{{ if and $models (not (hasKey $seen "claude-sonnet-4-5-20250929")) }}repl{{ $models = append $models (dict "model_name" "claude-sonnet-4-5-20250929" "litellm_params" (index (index $models 0) "litellm_params") "model_info" (merge (dict "openhands_hidden" true "openhands_canonical" (index (index $models 0) "model_name")) (default (dict) (index (index $models 0) "model_info")))) }}repl{{ end }}repl{{ $models | mustToJson }}
     # Google AI Studio (Gemini) — one <id> -> gemini/<id> entry per line of the
     # "Gemini Models" textarea. Gated on google_api_type=gemini AND
     # llm_provider=google because google_api_type defaults to "gemini" (so the
@@ -1347,14 +1354,11 @@ spec:
           frontend:
             extraEnv:
               - name: AUTH_KEYCLOAK_ID
-                valueFrom:
-                  secretKeyRef:
-                    name: keycloak-realm
-                    key: client-id
+                value: laminar
               - name: AUTH_KEYCLOAK_SECRET
                 valueFrom:
                   secretKeyRef:
-                    name: keycloak-realm
+                    name: laminar-oidc
                     key: client-secret
               - name: AUTH_KEYCLOAK_ISSUER
                 value: 'https://{{repl ConfigOption "computed_auth_hostname" }}/realms/allhands'

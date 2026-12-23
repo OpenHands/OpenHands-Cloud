@@ -827,6 +827,11 @@ spec:
           type: password
           hidden: true
           value: '{{repl RandomString 32}}'
+        - name: laminar_oidc_client_secret
+          title: Analytics sign-in client secret
+          type: password
+          hidden: true
+          value: '{{repl RandomString 48}}'
         - name: litellm_api_key
           title: LiteLLM API Key
           help_text: API key for LiteLLM service
@@ -1079,8 +1084,9 @@ spec:
           help_text: >-
             Client ID from the OAuth 2.0 application on your Jira Data Center server. Each user
             proves ownership of their Jira account through this application. When creating it in
-            Jira, use https://app.<your-openhands-domain>/integration/jira-dc/callback as the
-            callback URL.
+            Jira, use
+            `https://{{repl ConfigOption "computed_app_hostname" }}/integration/jira-dc/callback`
+            as the callback URL.
           type: text
           when: 'repl{{ and (ConfigOptionEquals "jira_data_center_enabled" "1") (ConfigOptionEquals "jira_data_center_link_method" "oauth") }}'
           required: true
@@ -1964,10 +1970,11 @@ spec:
           title: OpenHands Resolver Label
           help_text: >-
             The OpenHands trigger label and @mention for supported issue and pull
-            request integrations. Defaults to "openhands". Set a custom value so
-            this instance only responds to that label and ignores the default.
+            request integrations. The label is managed on Super Admin > Instance
+            Settings, where it is "openhands" until a Super Admin changes it. A
+            value set here only sets the label while none is saved there. Once a
+            label is saved, a change here has no effect.
           type: text
-          default: "openhands"
         - name: litellm_forward_client_headers
           title: Enable Forwarding Client Headers Through LiteLLM to LLM Providers
           help_text: >-

@@ -71,6 +71,17 @@ spec:
               secretKeyRef:
                 name: {{ .Values.database.secretName }}
                 key: {{ .Values.database.secretKey }}
+          {{- if and .Values.readDatabase.user (ne .Values.readDatabase.user .Values.database.user) }}
+          - name: READ_DB_USER
+            value: {{ .Values.readDatabase.user | quote }}
+          {{- end }}
+          {{- if and .Values.readDatabase.secretName .Values.readDatabase.user (ne .Values.readDatabase.user .Values.database.user) }}
+          - name: READ_DB_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: {{ .Values.readDatabase.secretName }}
+                key: {{ .Values.readDatabase.secretKey }}
+          {{- end }}
         command:
           - sh
           - -c
@@ -114,6 +125,32 @@ spec:
             ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO :"db_user";
             SQL
 
+                if [ -n "${READ_DB_USER:-}" ] && [ "$READ_DB_USER" != "$DB_USER" ]; then
+                  if [ -n "${READ_DB_PASSWORD:-}" ]; then
+                    echo "Creating read-only user $READ_DB_USER if it doesn't exist..."
+                    psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_SUPERUSER" -d "$DB_NAME" \
+                      --set=ON_ERROR_STOP=1 \
+                      --set=read_db_user="$READ_DB_USER" \
+                      --set=read_db_password="$READ_DB_PASSWORD" <<'SQL'
+            SELECT format('CREATE USER %I WITH PASSWORD %L', :'read_db_user', :'read_db_password')
+            WHERE NOT EXISTS (
+              SELECT 1 FROM pg_roles WHERE rolname = :'read_db_user'
+            )
+            \gexec
+            SQL
+                  fi
+
+                  echo "Preparing read-only role $READ_DB_USER..."
+                  psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_SUPERUSER" -d "$DB_NAME" \
+                    --set=ON_ERROR_STOP=1 \
+                    --set=db_name="$DB_NAME" \
+                    --set=read_db_user="$READ_DB_USER" <<'SQL'
+            ALTER ROLE :"read_db_user" SET default_transaction_read_only = on;
+            GRANT CONNECT ON DATABASE :"db_name" TO :"read_db_user";
+            GRANT USAGE ON SCHEMA public TO :"read_db_user";
+            SQL
+                fi
+
                 exit 0
               fi
               echo "Waiting for PostgreSQL... ($i/60)"
@@ -143,6 +180,70 @@ spec:
         command: ["alembic", "upgrade", "head"]
         env:
         {{- include "automation.env" . | nindent 8 }}
+      {{- if and .Values.readDatabase.applyGrants .Values.readDatabase.user (ne .Values.readDatabase.user .Values.database.user) }}
+      - name: grant-read-database-user
+        image: '{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}'
+        command:
+          - python
+          - -c
+          - |
+            import asyncio
+            import os
+            import sys
+
+            from sqlalchemy import text
+
+            from openhands.automation.config import get_config
+            from openhands.automation.db import create_engine
+
+            def quote_ident(value: str) -> str:
+                return '"' + value.replace('"', '""') + '"'
+
+            async def main() -> None:
+                settings = get_config().service
+                read_user = os.environ.get("AUTOMATION_READ_DB_USER", "")
+                db_user = os.environ.get("AUTOMATION_DB_USER", "")
+                db_name = os.environ.get("AUTOMATION_DB_NAME", "")
+                if not read_user or read_user == db_user:
+                    print("No separate read-only database user configured; skipping grants")
+                    return
+
+                read_user_ident = quote_ident(read_user)
+                db_name_ident = quote_ident(db_name)
+                statements = [
+                    (
+                        "SELECT 1 FROM pg_roles WHERE rolname = :read_user",
+                        {"read_user": read_user},
+                    ),
+                    (f"GRANT CONNECT ON DATABASE {db_name_ident} TO {read_user_ident}", None),
+                    (f"GRANT USAGE ON SCHEMA public TO {read_user_ident}", None),
+                    (f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {read_user_ident}", None),
+                    (f"GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO {read_user_ident}", None),
+                    (f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO {read_user_ident}", None),
+                    (f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON SEQUENCES TO {read_user_ident}", None),
+                ]
+                engine_result = await create_engine(settings)
+                try:
+                    async with engine_result.engine.begin() as connection:
+                        role_exists = (await connection.execute(text(statements[0][0]), statements[0][1])).first()
+                        if role_exists is None:
+                            print(
+                                f"readDatabase.user role {read_user!r} does not exist; "
+                                "create it out of band or set database.createDatabaseUser=true "
+                                "with readDatabase.secretName.",
+                                file=sys.stderr,
+                            )
+                            sys.exit(1)
+                        for statement, params in statements[1:]:
+                            await connection.execute(text(statement), params or {})
+                    print(f"Applied read-only grants for {read_user}")
+                finally:
+                    await engine_result.dispose()
+
+            asyncio.run(main())
+        env:
+        {{- include "automation.env" . | nindent 8 }}
+      {{- end }}
       containers:
       - name: automation
         imagePullPolicy: Always

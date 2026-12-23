@@ -267,11 +267,37 @@ def test_legacy_model_route_remains_available(provider: str) -> None:
     alias = next(r for r in routes if r["model_name"] == LEGACY_MODEL)
     assert alias["litellm_params"] == visible[0]["litellm_params"]
     assert alias["model_info"] == {
+        **(visible[0].get("model_info", {}) if provider == "openrouter" else {}),
         "openhands_hidden": True,
         "openhands_canonical": visible[0]["model_name"],
     }
     assert default == "litellm_proxy/" + visible[0]["model_name"]
     assert len({r["model_name"] for r in routes}) == len(routes)
+
+
+@pytest.mark.parametrize(
+    "model, output_limit",
+    [
+        ("anthropic/claude-sonnet-4.5", 64_000),
+        ("anthropic/claude-opus-4.7", 128_000),
+        ("anthropic/claude-opus-5.6", 128_000),
+        ("anthropic/claude-sonnet-5.6", 128_000),
+    ],
+)
+def test_openrouter_alias_inherits_token_limits(model: str, output_limit: int) -> None:
+    haiku = "anthropic/claude-haiku-4.5"
+    _, routes = _render_routes(
+        {**PROVIDERS["openrouter"][0], "openrouter_models": f"{model},{haiku}"}
+    )
+    by_name = {r["model_name"]: r for r in routes}
+    limits = {"max_input_tokens": 1_000_000, "max_output_tokens": output_limit}
+    assert by_name[model]["model_info"] == limits
+    assert by_name[LEGACY_MODEL]["model_info"] == {
+        **limits,
+        "openhands_hidden": True,
+        "openhands_canonical": model,
+    }
+    assert "model_info" not in by_name[haiku]
 
 
 @pytest.mark.parametrize("provider", MODEL_FIELDS)

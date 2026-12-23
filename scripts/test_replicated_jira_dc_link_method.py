@@ -48,3 +48,14 @@ def test_oauth_settings_are_required_for_oauth_installs() -> None:
 
         assert item["required"] is True
         assert 'ConfigOptionEquals "jira_data_center_link_method" "oauth"' in item["when"]
+
+
+def test_client_id_help_shows_this_installs_callback_url() -> None:
+    help_text = config_item("jira_data_center_client_id")["help_text"]
+
+    assert (
+        '`https://{{repl ConfigOption "computed_app_hostname" }}/integration/jira-dc/callback`'
+        in help_text
+    )
+    # The Admin Console renders help text as markdown and drops <placeholders>.
+    assert "<" not in help_text

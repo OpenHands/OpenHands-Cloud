@@ -1104,6 +1104,42 @@ sandboxNetworkPolicy:
         port: 443
 ```
 
+### Client IP Addresses
+
+By default the app records the address that connects to it. Behind an ingress controller, that is
+the controller's address. The audit log then shows the same IP address for every event, and the
+per-IP rate limit counts all users as one caller.
+
+To record the caller's address, list the proxies that the app should trust:
+
+```yaml
+env:
+  FORWARDED_ALLOW_IPS: "10.42.0.0/24"  # Your ingress controller's addresses
+```
+
+The value is a comma-separated list of IP addresses and CIDR ranges. For a request from one of
+them, the app takes the caller's address from `X-Forwarded-For` and the scheme from
+`X-Forwarded-Proto`. The recorded IP address is reliable only when all three of these hold:
+
+- **Only the ingress controller is trusted.** Any workload in the range that can reach the app's
+  port directly can send its own `X-Forwarded-For` and choose the address that is recorded.
+  Sandboxes run agent code, and by default they run in the release namespace and can reach
+  `openhands-service`. If the range includes sandbox pods, as the whole pod CIDR does, a sandbox can
+  forge the IP address in the audit log. If your ingress controller has no address range of its
+  own, enable [Sandbox Network Isolation](#sandbox-network-isolation) first, so that sandboxes
+  reach the app only through the ingress controller. If the controller runs on the pod network, you
+  can set `appNetworkPolicy.enabled: true` instead. The app's pods then accept connections from
+  every pod except a sandbox, and from no caller that isn't a pod. Other workloads in the range can
+  still set the address.
+- **The ingress controller sees the caller.** A `LoadBalancer` or `NodePort` Service with
+  `externalTrafficPolicy: Cluster`, the default, replaces the caller's address with a node address,
+  and the app records that. Set `externalTrafficPolicy: Local` on the controller's Service, and run
+  the controller on every node that receives traffic.
+- **The ingress controller replaces the header.** Traefik and ingress-nginx ignore an
+  `X-Forwarded-For` sent by a client unless you configure them to trust it
+  (`forwardedHeaders.trustedIPs`, `use-forwarded-headers`). If you do, trust only your load
+  balancer.
+
 ### Secret Proxy (beta)
 
 Off by default. Setting `secretProxy.enabled: true` deploys a managed
