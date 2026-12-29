@@ -86,16 +86,47 @@ jobs:
         run: |
           # Only a PR the release App opened, with the promotion label, merged
           # into this branch as exactly this commit counts.
-          pr=$(gh api "repos/${REPO}/commits/${SHA}/pulls" | jq -c \
-            --arg sha "$SHA" --arg branch "$BRANCH" '
-              first(.[] | select(
-                .merged_at != null and
-                .merge_commit_sha == $sha and
-                .base.ref == $branch and
-                .user.login == "openhands-release-bot[bot]" and
-                any(.labels[]; .name == "autorelease: openhands promote") and
-                (.head.ref | startswith("release-promote/openhands/"))
-              )) // empty')
+          find_pr() {
+            gh api "repos/${REPO}/commits/${SHA}/pulls" | jq -c \
+              --arg sha "$SHA" --arg branch "$BRANCH" '
+                first(.[] | select(
+                  .merged_at != null and
+                  .merge_commit_sha == $sha and
+                  .base.ref == $branch and
+                  .user.login == "openhands-release-bot[bot]" and
+                  any(.labels[]; .name == "autorelease: openhands promote") and
+                  (.head.ref | startswith("release-promote/openhands/"))
+                )) // empty'
+          }
+
+          # A promotion merge also leaves a plain X.Y.Z in the manifest with no
+          # openhands/X.Y.Z release yet. The commit-to-PR lookup can lag just
+          # after a merge, and finding no PR must not be mistaken for "not a
+          # promotion": release-please would then see a stable manifest version
+          # with no matching release and rebuild the whole history as a new rc.
+          # So when the manifest says a promotion is due, retry the lookup and
+          # fail rather than skip. Any push after the Release exists (including
+          # a concurrent one) sees it and ends cleanly.
+          manifest_version=$(gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/${REPO}/contents/.release-please-manifest.openhands.json?ref=${SHA}" \
+            | jq -r '.["."]')
+          promotion_due() {
+            [[ "$manifest_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+            ! gh release view "openhands/${manifest_version}" --repo "$REPO" >/dev/null 2>&1
+          }
+
+          pr=$(find_pr)
+          attempt=1
+          while [ -z "$pr" ] && promotion_due; do
+            if [ "$attempt" -ge "${LOOKUP_ATTEMPTS:-6}" ]; then
+              echo "::error::The manifest at ${SHA} is a stable version with no matching openhands release, but no merged promotion PR was found for this commit after ${attempt} lookups."
+              exit 1
+            fi
+            echo "Manifest looks like a promotion but no promotion PR is listed yet (attempt ${attempt}); retrying."
+            sleep "${LOOKUP_INTERVAL:-10}"
+            attempt=$((attempt + 1))
+            pr=$(find_pr)
+          done
           if [ -z "$pr" ]; then
             echo "This push is not a promotion merge; nothing to do."
             echo "found=false" >> "$GITHUB_OUTPUT"
