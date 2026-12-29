@@ -23,8 +23,8 @@ case "$url" in
   */commits\?*)
     echo '[{"commit":{"committer":{"date":"2026-01-01T00:00:00Z"}},"sha":"abcdef0123456789"}]' | jq -r "$4" ;;
   */releases\?*)
-    echo '[{"tag_name":"openhands/0.111.0"}]' | jq -r "$4" ;;
-  */release-replicated-beta.yml/runs\?branch=openhands/0.111.0)
+    echo '[{"tag_name":"openhands/0.111.0-rc.1"}]' | jq -r "$4" ;;
+  */release-replicated-beta.yml/runs\?branch=openhands/0.111.0-rc.1)
     echo x >> "$BETA_CALLS"
     if [ "$(wc -l < "$BETA_CALLS")" -le "$BETA_EMPTY_QUERIES" ]; then
       echo '{"total_count":0,"workflow_runs":[]}'
@@ -97,7 +97,7 @@ def test_gate_fails_after_bounded_wait_when_beta_run_never_appears(tmp_path):
     assert beta_queries == WAIT_ATTEMPTS
     assert (
         "::error::beta: no run of release-replicated-beta.yml appeared "
-        f"for tag `openhands/0.111.0` after {WAIT_ATTEMPTS} queries"
+        f"for tag `openhands/0.111.0-rc.1` after {WAIT_ATTEMPTS} queries"
     ) in result.stdout.splitlines()
 
 
