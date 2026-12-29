@@ -1,7 +1,16 @@
 #!/usr/bin/env -S uv run
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["PyGithub", "requests", "fastapi", "uvicorn"]
+# dependencies = [
+#   "PyGithub",
+#   "requests",
+#   "fastapi",
+#   # 1.46.0 made get_logger()'s version/provider keyword-only; FastAPI's native
+#   # telemetry middleware still passes them positionally and every callback
+#   # request fails. Remove once FastAPI is fixed (see test-scripts.yml).
+#   "opentelemetry-api<1.46",
+#   "uvicorn",
+# ]
 # ///
 """CLI to create a GitHub app for OpenHands Enterprise (OHE)."""
 
@@ -122,6 +131,7 @@ def build_app_manifest(
         "request_oauth_on_install": False,
         "default_permissions": {
             "actions": "write",
+            "checks": "read",
             "contents": "write",
             "emails": "read",
             "issues": "write",
@@ -133,9 +143,12 @@ def build_app_manifest(
             "workflows": "write",
         },
         "default_events": [
+            "check_suite",
             "issue_comment",
             "pull_request",
             "pull_request_review_comment",
+            "status",
+            "workflow_run",
         ],
         "hook_attributes": {
             "url": f"https://app.{base_domain}/integration/github/events",

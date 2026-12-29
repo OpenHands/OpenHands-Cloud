@@ -3,7 +3,7 @@
 
 # Configuration values will be passed from the parent chart
 automation:
-  enabled: false
+  enabled: true
 
 config:
   # Security secrets
@@ -15,6 +15,7 @@ config:
   keycloak_admin_ui_password: ""
   keycloak_admin_password: ""
   keycloak_client_secret: ""
+  laminar_oidc_client_secret: ""
   litellm_api_key: ""
   litellm_admin_password: ""
   litellm_salt_key: ""
@@ -96,6 +97,7 @@ config:
   slack_signing_secret: ""
 
   # Custom sandbox image registry credentials
+  custom_sandbox_image_pull_secret_name: ""
   custom_sandbox_image_registry_server: ""
   custom_sandbox_image_registry_username: ""
   custom_sandbox_image_registry_password: ""

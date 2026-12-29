@@ -6,8 +6,37 @@
   "required": ["image"],
   "properties": {
     "enabled": { "type": "boolean" },
+    "automation": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "upgradeAcknowledged": { "type": "boolean" }
+      }
+    },
+    "automationServiceKey": {
+      "type": "object",
+      "properties": { "enabled": { "type": ["boolean", "null"] } }
+    },
+    "automationWebhookSecret": {
+      "type": "object",
+      "properties": { "enabled": { "type": ["boolean", "null"] } }
+    },
+    "automationService": {
+      "type": "object",
+      "properties": { "eventForwardingEnabled": { "type": ["boolean", "null"] } }
+    },
     "dailyConversationLimit": { "type": ["integer", "null"] },
     "duplicateEmailCheck": { "type": "boolean" },
+    "env": {
+      "properties": {
+        "SLACK_CONTEXT_MODE": {
+          "anyOf": [
+            { "$ref": "#/properties/slack/properties/contextMode" },
+            { "const": "" }
+          ]
+        }
+      }
+    },
     "orgDefaults": {
       "type": ["object", "null"],
       "properties": {
@@ -29,6 +58,23 @@
         "tag": { "type": "string", "minLength": 1 }
       }
     },
+    "slack": {
+      "type": "object",
+      "properties": {
+        "contextMode": {
+          "type": "string",
+          "enum": ["legacy", "mention_only", "requester_only"]
+        }
+      }
+    },
+    "license": {
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "offlineLicense": { "type": "string" },
+        "existingSecret": { "type": "string" }
+      }
+    },
     "autoscaling": {
       "type": "object",
       "properties": {
@@ -42,7 +88,15 @@
     "deployment": {
       "type": "object",
       "properties": {
-        "replicas": { "type": "integer", "minimum": 0 }
+        "replicas": { "type": "integer", "minimum": 0 },
+        "livenessProbe": {
+          "type": "object",
+          "properties": { "timeoutSeconds": { "type": "integer", "minimum": 1 } }
+        },
+        "readinessProbe": {
+          "type": "object",
+          "properties": { "timeoutSeconds": { "type": "integer", "minimum": 1 } }
+        }
       }
     },
     "securityContext": {
@@ -77,6 +131,89 @@
       "type": "object",
       "properties": {
         "apiHostname": { "type": "string" }
+      }
+    },
+    "secretProxy": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "controlToken": {
+          "type": "object",
+          "properties": {
+            "existingSecret": { "type": "string" },
+            "key": { "type": "string", "minLength": 1 }
+          }
+        },
+        "ironProxy": {
+          "type": "object",
+          "properties": {
+            "image": {
+              "type": "object",
+              "properties": {
+                "repository": { "type": "string" },
+                "tag": { "type": "string" },
+                "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+              }
+            },
+            "replicas": { "type": "integer", "minimum": 1 },
+            "controlPlaneUrl": { "type": "string" },
+            "pollInterval": { "type": "string" },
+            "ca": {
+              "type": "object",
+              "properties": {
+                "existingSecret": { "type": "string" },
+                "certKey": { "type": "string", "minLength": 1 },
+                "keyKey": { "type": "string", "minLength": 1 },
+                "mountPath": { "type": "string", "minLength": 1 }
+              }
+            },
+            "tunnelPort": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+            "httpPort": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+            "args": { "type": "array", "items": { "type": "string" } },
+            "env": { "type": "object" }
+          }
+        },
+        "networkPolicy": {
+          "type": "object",
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "sandbox": {
+          "type": "object",
+          "properties": {
+            "egressGroup": { "type": "string", "pattern": "^$|^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" }
+          }
+        }
+      }
+    },
+    "sandboxNetworkPolicy": {
+      "type": "object",
+      "definitions": {
+        "cidrRule": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "blockedCIDRs": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "peerRule": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "to": { "type": "array", "items": { "type": "object" } },
+            "ports": { "type": "array", "items": { "type": "object" } }
+          }
+        }
+      },
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "name": { "type": "string" },
+        "labels": { "type": "object", "additionalProperties": { "type": "string" } },
+        "annotations": { "type": "object", "additionalProperties": { "type": "string" } },
+        "internet": { "$ref": "#/properties/sandboxNetworkPolicy/definitions/cidrRule" },
+        "ipv6": { "$ref": "#/properties/sandboxNetworkPolicy/definitions/cidrRule" },
+        "dns": { "$ref": "#/properties/sandboxNetworkPolicy/definitions/peerRule" },
+        "ingressController": { "$ref": "#/properties/sandboxNetworkPolicy/definitions/peerRule" },
+        "extraEgress": { "type": "array", "items": { "type": "object" } }
       }
     },
     "litellm": {
@@ -128,6 +265,33 @@
         "enabled": { "type": "boolean" }
       }
     },
+    "global": {
+      "type": "object",
+      "properties": {
+        "gitlabRelay": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "baseUrl": { "type": "string", "pattern": "^$|^https://[^\\s]+$" },
+            "tls": {
+              "type": "object",
+              "properties": { "existingSecret": { "type": "string" } }
+            },
+            "enforcedOrgIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(\\*|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+              }
+            },
+            "replicas": { "type": "integer", "minimum": 1 },
+            "resources": { "type": "object" },
+            "sandboxPodSelector": { "type": "object" },
+            "inheritedEnv": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          }
+        }
+      }
+    },
     "laminar": {
       "type": "object",
       "properties": {
@@ -138,7 +302,14 @@
             "diagnostics": {
               "type": "object",
               "properties": {
-                "retentionDays": { "type": "integer", "minimum": 1, "maximum": 3 }
+                "retentionDays": { "type": "integer", "minimum": 1, "maximum": 3 },
+                "cleanup": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": { "type": "boolean" },
+                    "schedule": { "type": "string", "minLength": 1 }
+                  }
+                }
               }
             }
           }

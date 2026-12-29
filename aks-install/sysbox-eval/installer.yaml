@@ -1,0 +1,653 @@
+# Evaluation only: Sysbox on a dedicated AKS Ubuntu 24.04 pool (see README.md).
+# This does not use, and must not run alongside, charts/infra `sysbox.enabled`
+# (both define the cluster-scoped RuntimeClass sysbox-runc). Create the
+# sysbox-aks-eval-scripts and sysbox-aks-eval-target ConfigMaps first, as
+# shown in README.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openhands-sysbox-eval
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sysbox-aks-node-gate
+  namespace: openhands-sysbox-eval
+automountServiceAccountToken: false
+---
+# Nodes cannot be restricted by name in RBAC; the admission policy below limits
+# what this identity may change.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: openhands-sysbox-eval-node-gate
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openhands-sysbox-eval-node-gate
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: openhands-sysbox-eval-node-gate
+subjects:
+  - kind: ServiceAccount
+    name: sysbox-aks-node-gate
+    namespace: openhands-sysbox-eval
+---
+# Heartbeat Leases, in this namespace only. No delete: an orphaned Lease is
+# garbage-collected with its Node (owner reference).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sysbox-aks-node-gate-lease
+  namespace: openhands-sysbox-eval
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sysbox-aks-node-gate-lease
+  namespace: openhands-sysbox-eval
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sysbox-aks-node-gate-lease
+subjects:
+  - kind: ServiceAccount
+    name: sysbox-aks-node-gate
+    namespace: openhands-sysbox-eval
+---
+# A registrar may only write the Lease of the node its own pod is bound to.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: openhands-sysbox-eval-gate-lease
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: openhands-sysbox-eval
+    resourceRules:
+      - apiGroups: [coordination.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [leases]
+  matchConditions:
+    - name: node-gate-identity
+      expression: request.userInfo.username == "system:serviceaccount:openhands-sysbox-eval:sysbox-aks-node-gate"
+  validations:
+    - expression: >-
+        'authentication.kubernetes.io/node-name' in request.userInfo.extra &&
+        object.metadata.name == 'sysbox-gate-' + request.userInfo.extra['authentication.kubernetes.io/node-name'][0] &&
+        has(object.spec.holderIdentity) &&
+        object.spec.holderIdentity == request.userInfo.extra['authentication.kubernetes.io/node-name'][0] &&
+        has(object.metadata.ownerReferences) && object.metadata.ownerReferences.all(o,
+          o.kind == 'Node' && o.name == request.userInfo.extra['authentication.kubernetes.io/node-name'][0])
+      message: a Sysbox eval registrar may only write its own node's heartbeat Lease
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: openhands-sysbox-eval-gate-lease
+spec:
+  policyName: openhands-sysbox-eval-gate-lease
+  validationActions: [Deny]
+---
+# The registrar identity may only set (to "verified") or remove the readiness
+# label, together with its bootID receipt, on the node its own pod is bound
+# to. Every other label and annotation, the taints and unschedulable must
+# stay unchanged.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: openhands-sysbox-eval-node-gate
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [nodes]
+  matchConditions:
+    - name: node-gate-identity
+      expression: request.userInfo.username == "system:serviceaccount:openhands-sysbox-eval:sysbox-aks-node-gate"
+  variables:
+    - name: key
+      expression: "'node-restriction.kubernetes.io/openhands-sysbox-runtime'"
+    - name: newLabels
+      expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: oldLabels
+      expression: "has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+    - name: receipt
+      expression: "'openhands.dev/sysbox-verified-boot-id'"
+    - name: newAnnotations
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+    - name: oldAnnotations
+      expression: "has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+  validations:
+    - expression: >-
+        'authentication.kubernetes.io/node-name' in request.userInfo.extra &&
+        object.metadata.name == request.userInfo.extra['authentication.kubernetes.io/node-name'][0]
+      message: the Sysbox eval registrar may only patch the node its pod runs on
+    - expression: >-
+        variables.newLabels.all(k, k == variables.key || (k in variables.oldLabels && variables.oldLabels[k] == variables.newLabels[k])) &&
+        variables.oldLabels.all(k, k == variables.key || k in variables.newLabels)
+      message: the Sysbox eval registrar may only change its readiness label
+    - expression: "!(variables.key in variables.newLabels) || variables.newLabels[variables.key] == 'verified'"
+      message: the readiness label value must be verified
+    - expression: >-
+        variables.newAnnotations.all(k, k == variables.receipt ||
+          (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.newAnnotations[k])) &&
+        variables.oldAnnotations.all(k, k == variables.receipt || k in variables.newAnnotations)
+      message: the Sysbox eval registrar may only change its receipt annotation
+    # The label and its receipt travel together, and the receipt must name the
+    # boot the node is in now. A cordoned node is never labelled.
+    - expression: >-
+        (variables.key in variables.newLabels) == (variables.receipt in variables.newAnnotations) &&
+        (!(variables.key in variables.newLabels) ||
+          (has(object.status.nodeInfo) && object.status.nodeInfo.bootID != '' &&
+           variables.newAnnotations[variables.receipt] == object.status.nodeInfo.bootID &&
+           !(has(object.spec.unschedulable) && object.spec.unschedulable)))
+      message: the readiness label needs a receipt equal to the current bootID, on a schedulable node
+    - expression: >-
+        (has(object.spec.taints) ? object.spec.taints : []) ==
+        (has(oldObject.spec.taints) ? oldObject.spec.taints : [])
+      message: the Sysbox eval registrar may not change taints
+    - expression: >-
+        (has(object.spec.unschedulable) && object.spec.unschedulable) ==
+        (has(oldObject.spec.unschedulable) && oldObject.spec.unschedulable)
+      message: the Sysbox eval registrar may not cordon or uncordon
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: openhands-sysbox-eval-node-gate
+spec:
+  policyName: openhands-sysbox-eval-node-gate
+  validationActions: [Deny]
+---
+# Independent expiry (node-gate.sh expire). It may only remove the readiness
+# label and its receipt from eval nodes; it cannot add or change anything.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sysbox-aks-gate-expiry
+  namespace: openhands-sysbox-eval
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: openhands-sysbox-eval-gate-expiry
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openhands-sysbox-eval-gate-expiry
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: openhands-sysbox-eval-gate-expiry
+subjects:
+  - kind: ServiceAccount
+    name: sysbox-aks-gate-expiry
+    namespace: openhands-sysbox-eval
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sysbox-aks-gate-expiry-leases
+  namespace: openhands-sysbox-eval
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sysbox-aks-gate-expiry-leases
+  namespace: openhands-sysbox-eval
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sysbox-aks-gate-expiry-leases
+subjects:
+  - kind: ServiceAccount
+    name: sysbox-aks-gate-expiry
+    namespace: openhands-sysbox-eval
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: openhands-sysbox-eval-gate-expiry
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [nodes]
+  matchConditions:
+    - name: gate-expiry-identity
+      expression: request.userInfo.username == "system:serviceaccount:openhands-sysbox-eval:sysbox-aks-gate-expiry"
+  variables:
+    - name: key
+      expression: "'node-restriction.kubernetes.io/openhands-sysbox-runtime'"
+    - name: receipt
+      expression: "'openhands.dev/sysbox-verified-boot-id'"
+    - name: newLabels
+      expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: oldLabels
+      expression: "has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}"
+    - name: newAnnotations
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+    - name: oldAnnotations
+      expression: "has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+  validations:
+    - expression: >-
+        'openhands.dev/sysbox-eval' in variables.oldLabels && variables.oldLabels['openhands.dev/sysbox-eval'] == 'true'
+      message: the gate expiry may only act on Sysbox eval nodes
+    - expression: >-
+        !(variables.key in variables.newLabels) &&
+        variables.newLabels.all(k, k in variables.oldLabels && variables.oldLabels[k] == variables.newLabels[k]) &&
+        variables.oldLabels.all(k, k == variables.key || k in variables.newLabels)
+      message: the gate expiry may only remove the readiness label
+    - expression: >-
+        !(variables.receipt in variables.newAnnotations) &&
+        variables.newAnnotations.all(k, k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.newAnnotations[k]) &&
+        variables.oldAnnotations.all(k, k == variables.receipt || k in variables.newAnnotations)
+      message: the gate expiry may only remove the receipt annotation
+    - expression: >-
+        (has(object.spec.taints) ? object.spec.taints : []) ==
+        (has(oldObject.spec.taints) ? oldObject.spec.taints : []) &&
+        (has(object.spec.unschedulable) && object.spec.unschedulable) ==
+        (has(oldObject.spec.unschedulable) && oldObject.spec.unschedulable)
+      message: the gate expiry may not change taints or cordon state
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: openhands-sysbox-eval-gate-expiry
+spec:
+  policyName: openhands-sysbox-eval-gate-expiry
+  validationActions: [Deny]
+---
+# Binding guard. The scheduler can bind from a stale cache: after an
+# unexpected reboot a pod was bound in the first second of the new boot, while
+# the Node still carried the old label and a receipt that no longer matched
+# its bootID. This policy holds such binds at the API. A Binding of a pod in
+# the sandbox namespace to a Sysbox eval node is allowed only while that node,
+# as the API server reads it now, carries the readiness label with a receipt
+# equal to its current bootID and is schedulable. Each eval Node is a param;
+# for any other target node every check passes, so other pools, and pods in
+# other namespaces, are not evaluated against eval nodes at all. With no eval
+# node (pool at zero) there is no param and the bind is allowed
+# (parameterNotFoundAction: Allow). If the API server has not yet seen the new
+# bootID, this check cannot help; the node-local runtime guard still refuses
+# the start. Neither layer prevents a CNI error that a pod already bound hits.
+#
+# Direct assignment. A pod created with spec.nodeName already set never goes
+# through the scheduler or pods/binding. The same check therefore also applies
+# to a pod CREATE in the sandbox namespace that sets spec.nodeName AND
+# runtimeClassName sysbox-runc. Pods of other runtime classes, pods created
+# without nodeName (including those pinned by a kubernetes.io/hostname
+# nodeSelector or affinity, which the scheduler then binds through the check
+# above), and other namespaces are unaffected.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: openhands-sysbox-eval-bind-gate
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: Node
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: kubernetes.io/metadata.name, operator: In, values: [openhands-runtimes]}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods, pods/binding]
+  variables:
+    - name: key
+      expression: "'node-restriction.kubernetes.io/openhands-sysbox-runtime'"
+    - name: receipt
+      expression: "'openhands.dev/sysbox-verified-boot-id'"
+    # A top-level Pod request may omit request.subResource entirely (seen on
+    # AKS); it is read only behind has(), and only here.
+    - name: isBinding
+      expression: "has(request.subResource) && request.subResource == 'binding'"
+    - name: target
+      expression: >-
+        variables.isBinding
+          ? (has(object.target) && has(object.target.name) ? object.target.name : '')
+          : (has(object.spec) &&
+             has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'sysbox-runc' &&
+             has(object.spec.nodeName) ? object.spec.nodeName : '')
+  validations:
+    - expression: >-
+        params.metadata.name != variables.target || (
+          has(params.metadata.labels) && variables.key in params.metadata.labels &&
+          params.metadata.labels[variables.key] == 'verified' &&
+          has(params.metadata.annotations) && variables.receipt in params.metadata.annotations &&
+          has(params.status) && has(params.status.nodeInfo) && params.status.nodeInfo.bootID != '' &&
+          params.metadata.annotations[variables.receipt] == params.status.nodeInfo.bootID &&
+          !(has(params.spec.unschedulable) && params.spec.unschedulable))
+      messageExpression: >-
+        (variables.isBinding ? 'binding held' : 'direct node assignment held') +
+        ': Sysbox eval node ' + variables.target +
+        ' is not verified for its current boot (readiness label, boot receipt or schedulable state)'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: openhands-sysbox-eval-bind-gate
+spec:
+  policyName: openhands-sysbox-eval-bind-gate
+  validationActions: [Deny]
+  paramRef:
+    selector:
+      matchLabels:
+        openhands.dev/sysbox-eval: "true"
+    parameterNotFoundAction: Allow
+---
+# Pods that request sysbox-runc only schedule on dedicated-pool nodes that the
+# registrar has labelled verified. A fresh node lacks the label (kubelets may
+# not set node-restriction.kubernetes.io/ labels), so it gets no sandboxes.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: sysbox-runc
+  labels:
+    app.kubernetes.io/name: sysbox-aks-eval
+handler: sysbox-runc
+scheduling:
+  nodeSelector:
+    openhands.dev/sysbox-eval: "true"
+    node-restriction.kubernetes.io/openhands-sysbox-runtime: verified
+  tolerations:
+    - key: openhands.dev/sysbox-eval
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: sysbox-aks-eval
+  namespace: openhands-sysbox-eval
+  labels:
+    app.kubernetes.io/name: sysbox-aks-eval
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sysbox-aks-eval
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sysbox-aks-eval
+    spec:
+      serviceAccountName: sysbox-aks-node-gate
+      # Only the preflight and gate containers mount a token (projected below).
+      automountServiceAccountToken: false
+      hostPID: true
+      priorityClassName: system-node-critical
+      nodeSelector:
+        kubernetes.io/os: linux
+        openhands.dev/sysbox-eval: "true"
+      tolerations:
+        - key: openhands.dev/sysbox-eval
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      initContainers:
+        - name: preflight
+          image: docker.io/alpine/k8s:1.36.6
+          command: [/bin/bash, /scripts/node-gate.sh, preflight]
+          env: &gateEnv
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            # Pool chosen at creation (SYSBOX_EVAL_POOL); see README.md.
+            - name: EXPECTED_POOL
+              valueFrom:
+                configMapKeyRef:
+                  name: sysbox-aks-eval-target
+                  key: pool
+            - name: READY_LABEL_KEY
+              value: node-restriction.kubernetes.io/openhands-sysbox-runtime
+            - name: DEDICATED_TAINT_KEY
+              value: openhands.dev/sysbox-eval
+            - name: LEASE_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: HOME
+              value: /tmp
+          securityContext: &unprivileged
+            runAsUser: 65534
+            runAsGroup: 65534
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: gate-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          resources: &smallResources
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+        # Only use of the nestybox image: copy its Sysbox artifacts and the
+        # helper scripts onto the host's tmpfs staging directory.
+        - name: stage
+          image: ghcr.io/nestybox/sysbox-deploy-k8s:v0.7.2-0@sha256:e7cd619b8d10512ccb733a71ada93ead379bbe10fa3521eb3a58c6ebeaa6e5f5
+          command: [/bin/bash, -c]
+          args:
+            - |
+              set -euo pipefail
+              rm -rf /host-run/stage && mkdir -p /host-run/stage/bin /host-run/stage/systemd
+              cp -a /opt/sysbox/bin/generic/. /host-run/stage/bin/
+              cp -a /opt/sysbox/systemd/. /host-run/stage/systemd/
+              for f in install-sysbox-aks.sh reconcile_containerd.py check-sysbox-host.sh sysbox-runc-guard.sh; do
+                cp -L "/scripts/$f" "/host-run/stage/$f"
+              done
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: host-run, mountPath: /host-run}
+      containers:
+        - name: installer
+          # Modern nsenter; the host script runs in the host's namespaces.
+          image: docker.io/library/debian:bookworm-slim
+          command: [/bin/bash, -c]
+          args:
+            - exec nsenter --target 1 --mount --uts --ipc --net --pid -- /bin/bash /run/openhands-sysbox-aks/stage/install-sysbox-aks.sh
+          env:
+            - name: SYSBOX_VERSION
+              value: "0.7.2"
+            - name: REGISTER_TIMEOUT_SECONDS
+              value: "120"
+            # Installs only rsync/fuse3, and only if the shared prerequisite
+            # check finds them missing. Set to "false" to refuse instead.
+            - name: INSTALL_MISSING_HOST_PACKAGES
+              value: "true"
+          securityContext:
+            privileged: true
+          # Exec probes join the namespaces of the container's main process. That
+          # process is the nsenter above, which is already in the host mount
+          # namespace, so a container-side /host-run mount is not visible to the
+          # probe. Check the host path from the host mount namespace instead,
+          # as the infra chart's installer probe does.
+          readinessProbe:
+            exec:
+              command: [nsenter, --target, "1", --mount, --, test, -f, /run/openhands-sysbox-aks/verified]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 100Mi}
+            limits: {memory: 512Mi}
+        - name: node-gate
+          image: docker.io/alpine/k8s:1.36.6
+          command: [/bin/bash, /scripts/node-gate.sh, gate]
+          env: *gateEnv
+          securityContext: *unprivileged
+          readinessProbe:
+            exec:
+              command: [test, -f, /tmp/gate-ready]
+            periodSeconds: 10
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: gate-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+            - {name: host-run, mountPath: /host-run, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          resources: *smallResources
+      volumes:
+        - name: scripts
+          configMap:
+            name: sysbox-aks-eval-scripts
+        - name: host-run
+          hostPath:
+            path: /run/openhands-sysbox-aks
+            type: DirectoryOrCreate
+        - name: tmp
+          emptyDir: {}
+        - name: gate-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef: {fieldPath: metadata.namespace}
+---
+# The independent half of the gate: it does not run on eval nodes, so a reboot
+# or a missing registrar on an eval node cannot stop it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sysbox-aks-gate-expiry
+  namespace: openhands-sysbox-eval
+  labels:
+    app.kubernetes.io/name: sysbox-aks-gate-expiry
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sysbox-aks-gate-expiry
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sysbox-aks-gate-expiry
+    spec:
+      serviceAccountName: sysbox-aks-gate-expiry
+      automountServiceAccountToken: false
+      priorityClassName: system-cluster-critical
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: openhands.dev/sysbox-eval, operator: DoesNotExist}
+                  - {key: kubernetes.io/os, operator: In, values: [linux]}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: expire
+          image: docker.io/alpine/k8s:1.36.6
+          command: [/bin/bash, /scripts/node-gate.sh, expire]
+          env:
+            - name: READY_LABEL_KEY
+              value: node-restriction.kubernetes.io/openhands-sysbox-runtime
+            - name: LEASE_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: EXPIRE_INTERVAL_SECONDS
+              value: "5"
+            - name: GATE_READY_FILE
+              value: /tmp/expiry-pass
+            - name: HOME
+              value: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          # Healthy only while passes keep completing (the file holds the time
+          # of the last complete pass).
+          readinessProbe:
+            exec:
+              command: [/bin/bash, -c, 't=$(cat /tmp/expiry-pass) && [ $(( $(date +%s) - t )) -lt 60 ]']
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: [/bin/bash, -c, 't=$(cat /tmp/expiry-pass) && [ $(( $(date +%s) - t )) -lt 60 ]']
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            failureThreshold: 6
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+      volumes:
+        - name: scripts
+          configMap:
+            name: sysbox-aks-eval-scripts
+        - name: tmp
+          emptyDir: {}
+        - name: token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef: {fieldPath: metadata.namespace}

@@ -1,0 +1,41 @@
+# Evaluation acceptance: independent of OpenHands. Passes only if the pod runs
+# under sysbox-runc in a user namespace and can run dockerd and docker build
+# without privileges. Needs egress to Docker Hub for docker:dind and busybox.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sysbox-docker-build-smoke
+  namespace: openhands-runtimes
+spec:
+  runtimeClassName: sysbox-runc
+  hostUsers: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 900
+  containers:
+    - name: smoke
+      image: docker.io/library/docker:27.5.1-dind
+      env:
+        - name: DOCKER_TLS_CERTDIR
+          value: ""
+      command: [/bin/sh, -c]
+      args:
+        - |
+          set -eu
+          echo "uid_map: $(head -1 /proc/self/uid_map)"
+          if head -1 /proc/self/uid_map | grep -Eq '^[[:space:]]*0[[:space:]]+0[[:space:]]+4294967295'; then
+            echo "FAIL: host user namespace (hostUsers:false not applied)"; exit 1
+          fi
+          grep -q sysboxfs /proc/self/mountinfo || { echo "FAIL: no sysboxfs mounts (not running under sysbox-runc)"; exit 1; }
+          dockerd-entrypoint.sh dockerd >/tmp/dockerd.log 2>&1 &
+          i=0; until docker info >/dev/null 2>&1; do
+            i=$((i+1)); [ "$i" -lt 60 ] || { tail -50 /tmp/dockerd.log; echo "FAIL: dockerd did not start"; exit 1; }
+            sleep 2
+          done
+          docker info --format 'storage-driver={{.Driver}} security={{.SecurityOptions}}'
+          mkdir -p /smoke && printf 'FROM busybox:1.36\nRUN echo sysbox-build-ok > /ok\n' > /smoke/Dockerfile
+          docker build -t sysbox-smoke /smoke
+          test "$(docker run --rm sysbox-smoke cat /ok)" = sysbox-build-ok
+          echo SYSBOX_DOCKER_BUILD_PASS
+      resources:
+        requests: {cpu: 500m, memory: 1Gi}
+        limits: {cpu: "2", memory: 2Gi}

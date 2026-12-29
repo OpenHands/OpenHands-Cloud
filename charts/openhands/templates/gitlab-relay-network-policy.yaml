@@ -1,0 +1,38 @@
+{{- $relay := include "openhands.gitlabRelay.values" . | fromYaml }}
+{{- if and .Values.enabled $relay.enabled }}
+{{- $name := include "openhands.gitlabRelay.name" . }}
+{{- /*
+Ingress allowlist for the relay pods: only sandbox pods (sandboxPodSelector in
+the sandbox namespace) on the listener port. It selects only the relay pods,
+so no other workload's policy changes.
+
+NetworkPolicies are additive: another policy that selects these pods and
+allows more traffic still applies, and this one cannot remove it. Enforcement
+also needs a network plugin that implements NetworkPolicy. The kubelet's TCP
+probes come from the pod's own node, which Kubernetes allows regardless of
+policy.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "openhands.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gitlab-relay
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ $name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "openhands.sandboxNamespace" . }}
+          podSelector:
+            {{- toYaml $relay.sandboxPodSelector | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: {{ include "openhands.gitlabRelay.port" . }}
+{{- end }}

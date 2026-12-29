@@ -31,7 +31,10 @@ has not been run end to end on a fresh cluster.
   installer or modify containerd. The values template sets an empty
   `RUNTIME_CLASS`, `SET_HOST_USERS: "false"`, and a dedicated sandbox selector.
   Docker/Compose inside the sandbox is unavailable; runc does not provide Sysbox's
-  additional isolation.
+  additional isolation. The only exception is the explicitly opt-in, evaluation-only
+  Sysbox path on a separate dedicated pool in `aks-install/sysbox-eval/`. Follow its
+  README; never use `charts/infra` Sysbox (k0s-specific) or upstream
+  `sysbox-deploy-k8s` on AKS.
 
 ## Ask the user before starting
 
@@ -92,6 +95,13 @@ kubectl apply -f aks-install/create-session-bucket.yaml
 kubectl -n openhands wait job/create-session-bucket \
   --for=condition=Complete --timeout=5m
 ```
+
+If ExternalDNS manages stable records, keep their ownership and exclude
+generated sandbox Ingresses from DNS publication. Keep the Ingresses for
+routing. Follow the
+[DNS and TLS guide](https://docs.openhands.dev/enterprise/k8s-install/dns-and-tls)
+and confirm that a fresh sandbox reaches `READY` over trusted HTTPS without
+creating sandbox records or ownership TXT records in your DNS provider.
 
 Assign renewal ownership when using manually provisioned TLS. The helpers use
 the fixed namespaces `openhands` and `openhands-runtimes`. The GitHub credential JSON must contain `id`, `slug`,

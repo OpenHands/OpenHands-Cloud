@@ -1,0 +1,55 @@
+# GitLab HTTPS relay (off by default). Layer this on top of your own values.
+# Replace every <...> placeholder; nothing here pins a release.
+#
+# Before enabling:
+#   - Create a kubernetes.io/tls Secret in the release namespace whose
+#     certificate covers openhands-gitlab-relay.<namespace>.svc.cluster.local.
+#   - Make its issuing CA part of the CA bundle ConfigMap that runtime-api
+#     mounts into sandboxes (with the chart's trust-manager Bundle, add it to
+#     caBundle.userCA). That ConfigMap must exist in the sandbox namespace.
+
+# Enterprise image that ships `python -m server.gitlab_relay`. The relay and
+# the web/API pods run this same image, so they cannot drift apart.
+image:
+  tag: <enterprise-candidate-tag>
+
+gitlab:
+  enabled: true
+  host: <gitlab.example.com>
+
+runtime-api:
+  # runtime-api image that ships pod identity (openhands.pod-identity/v1).
+  image:
+    tag: <runtime-api-candidate-tag>
+  runtimeInSameCluster: true
+  podIdentity:
+    enabled: true
+  env:
+    ADDITIONAL_CONFIGMAPS: "openhands-ca-bundle:/etc/openhands/ca-bundle"
+
+caBundle:
+  enabled: true
+  userCA: |
+    <PEM of the CA that issued the relay certificate>
+
+global:
+  # agentServerEnv: keep any proxy settings you already have there. When a
+  # proxy is set, the chart appends the exact relay hostname to NO_PROXY for
+  # sandboxes only. Do not set GIT_SSL_CAINFO there for the relay: git lets it
+  # override the relay-scoped CA below, for every remote.
+  gitlabRelay:
+    enabled: true
+    # git in the sandbox verifies the relay certificate against this file (a
+    # path under the ADDITIONAL_CONFIGMAPS mount above), for the relay URL only.
+    sandboxCAFile: /etc/openhands/ca-bundle/ca-bundle.crt
+    baseUrl: https://openhands-gitlab-relay.<namespace>.svc.cluster.local:443/api/git-relay/gitlab
+    tls:
+      existingSecret: <gitlab-relay-tls>
+    # Organization UUIDs (canonical 8-4-4-4-12 form), or ["*"] for every
+    # organization.
+    enforcedOrgIds: []
+
+# Optional: with sandboxNetworkPolicy enabled, the chart adds the egress rule
+# sandboxes need to reach the relay pods.
+# sandboxNetworkPolicy:
+#   enabled: true

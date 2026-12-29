@@ -44,6 +44,7 @@ test("member creates an API key scoped to the selected organization and deletes 
     const createModal = page.getByTestId("create-api-key-modal");
     await expect(createModal).toBeVisible();
     await page.getByTestId("api-key-name-input").fill(keyName);
+    await page.getByRole("radio", { name: /^read only/i }).check();
     await page.getByTestId("api-key-org-selector").click();
     await page.getByRole("option", { name: organizationLabel }).click();
     await page.getByRole("button", { name: /^create$/i }).click();

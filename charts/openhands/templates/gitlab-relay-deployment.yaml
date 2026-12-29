@@ -1,0 +1,117 @@
+{{- $relay := include "openhands.gitlabRelay.values" . | fromYaml }}
+{{- if and .Values.enabled $relay.enabled }}
+{{- $name := include "openhands.gitlabRelay.name" . }}
+{{- $port := include "openhands.gitlabRelay.port" . | int }}
+{{- $tlsDir := include "openhands.gitlabRelay.tlsDir" . }}
+{{- /*
+Direct HTTPS listener for the GitLab relay, started with the Enterprise
+package launcher (python -m server.gitlab_relay). The launcher terminates TLS
+itself with the files named in GITLAB_RELAY_TLS_CERT_FILE/_KEY_FILE, ignores
+proxy headers and disables WebSockets, so the socket peer it sees is the
+sandbox pod that connected. It serves only the relay routes and /health;
+saas_server does not expose the relay route.
+
+It inherits only the app env named in global.gitlabRelay.inheritedEnv (plus
+GITLAB_RELAY_* and the runtime-api URL and sandbox-api-key secretKeyRef it
+needs for pod identity), runs no database migrations, init containers or periodic
+jobs (the openhands Deployment owns schema upgrades), and uses the
+namespace's default ServiceAccount without a mounted API token: it needs no
+Kubernetes API access.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "openhands.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gitlab-relay
+    app: {{ $name }}
+spec:
+  replicas: {{ $relay.replicas | default 2 }}
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        {{- include "openhands.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: gitlab-relay
+        app: {{ $name }}
+      annotations:
+        {{- if .Values.secretsChecksum }}
+        checksum/config-secrets: {{ .Values.secretsChecksum | quote }}
+        {{- end }}
+        {{- include "openhands.caBundle.checksumAnnotation" . | nindent 8 }}
+    spec:
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      {{- with .Values.securityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (include "openhands.affinity" .) }}
+      affinity:
+        {{- . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: gitlab-relay-tls
+          secret:
+            secretName: {{ $relay.tls.existingSecret }}
+            defaultMode: 0440
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+        {{- include "openhands.caBundle.volume" . | nindent 8 }}
+      containers:
+      - name: gitlab-relay
+        imagePullPolicy: Always
+        image: '{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}'
+        command: ["python", "-m", "server.gitlab_relay"]
+        ports:
+        - name: https
+          containerPort: {{ $port }}
+          protocol: TCP
+        resources:
+          {{- toYaml $relay.resources | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        {{- /* /health is a liveness check only, so readiness and startup only
+               confirm the TLS listener accepts connections. */}}
+        startupProbe:
+          tcpSocket:
+            port: https
+          failureThreshold: 30
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            scheme: HTTPS
+            path: /health
+            port: https
+          periodSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          tcpSocket:
+            port: https
+          periodSeconds: 10
+          failureThreshold: 3
+        volumeMounts:
+          - name: gitlab-relay-tls
+            mountPath: {{ $tlsDir }}
+            readOnly: true
+          {{- include "openhands.caBundle.volumeMount" . | nindent 10 }}
+        env:
+        {{- include "openhands.gitlabRelay.env" . | nindent 8 }}
+        {{- /* Listener settings exist only on the relay and come from chart
+               wiring once: openhands.gitlabRelay.env drops them from the
+               inherited env and validation rejects them in .Values.env. */}}
+        {{- include "openhands.gitlabRelay.listenerEnv" . | nindent 8 }}
+        {{- include "openhands.caBundle.env" . | nindent 8 }}
+{{- end }}

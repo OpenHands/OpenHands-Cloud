@@ -19,6 +19,18 @@
 - name: K8S_NAMESPACE
   value: {{ .Values.sandbox_namespace | default .Release.Namespace | quote }}
 {{- end }}
+{{- range $name, $extra := dict "RUNTIME_POD_LABELS" .Values.sandboxPodLabels "RUNTIME_POD_ANNOTATIONS" .Values.sandboxPodAnnotations }}
+{{- if and $extra (not (hasKey $.Values.env $name)) }}
+{{- $strings := dict }}
+{{- range $k, $v := $extra }}{{- $_ := set $strings $k (toString $v) }}{{- end }}
+- name: {{ $name }}
+  value: {{ $strings | toJson | quote }}
+{{- end }}
+{{- end }}
+{{- if and .Values.podIdentity.enabled (not (hasKey .Values.env "POD_IDENTITY_ENABLED")) }}
+- name: POD_IDENTITY_ENABLED
+  value: "true"
+{{- end }}
 - name: RUNTIME_IDLE_SECONDS
   value: {{ .Values.cleanup.idle_seconds | default 1200 | quote }}
 - name: RUNTIME_DEAD_SECONDS
@@ -71,6 +83,58 @@
   value: {{ .Values.runtimeFileArchive.s3.secretAccessKey | quote }}
 {{- end }}
 {{- /* No credential env at all: ambient AWS identity. */}}
+{{- end }}
+{{- end }}
+{{- if .Values.fuseMount.enabled }}
+{{- /*
+  Fuse-mounted workspaces. The broker (this API) and the sandbox pods talk to
+  the object store through presigned URLs, so only this chart needs the store's
+  endpoint and credentials. Inputs are checked in fuse-validations.yaml.
+*/}}
+{{- $fuse := .Values.fuseMount }}
+- name: FUSEY_STORAGE_PROVIDER
+  value: {{ $fuse.storageProvider | default "s3" | quote }}
+- name: FUSEY_BUCKET
+  value: {{ $fuse.bucket | quote }}
+- name: FUSEY_PATH_PREFIX
+  value: {{ $fuse.pathPrefix | default "runtimes" | quote }}
+{{- if not (hasKey .Values.env "RUNTIME_API_BASE_URL") }}
+- name: RUNTIME_API_BASE_URL
+  value: {{ $fuse.runtimeApiBaseUrl | quote }}
+{{- end }}
+{{- if eq ($fuse.storageProvider | default "s3") "s3" }}
+{{- with $fuse.s3.endpoint }}
+- name: AWS_ENDPOINT_URL
+  value: {{ . | quote }}
+{{- end }}
+{{- with $fuse.s3.region }}
+- name: FUSEY_S3_REGION
+  value: {{ . | quote }}
+{{- end }}
+{{- /*
+  boto3 reads one AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY pair, which the
+  runtimeFileArchive S3 block above also sets. fuse-validations.yaml ensures the
+  two agree, so emit the pair only once.
+*/}}
+{{- if and (include "runtime-api.s3CredentialsKey" $fuse.s3) (not (include "runtime-api.archiveS3CredentialsKey" .)) }}
+{{- if $fuse.s3.existingSecret }}
+- name: AWS_ACCESS_KEY_ID
+  valueFrom:
+    secretKeyRef:
+      name: {{ $fuse.s3.existingSecret }}
+      key: {{ $fuse.s3.accessKeyIdKey | default "AWS_ACCESS_KEY_ID" }}
+- name: AWS_SECRET_ACCESS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ $fuse.s3.existingSecret }}
+      key: {{ $fuse.s3.secretAccessKeyKey | default "AWS_SECRET_ACCESS_KEY" }}
+{{- else }}
+- name: AWS_ACCESS_KEY_ID
+  value: {{ $fuse.s3.accessKeyId | quote }}
+- name: AWS_SECRET_ACCESS_KEY
+  value: {{ $fuse.s3.secretAccessKey | quote }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if .Values.runtimeInSameCluster }}

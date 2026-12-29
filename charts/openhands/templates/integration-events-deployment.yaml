@@ -26,6 +26,7 @@ spec:
         checksum/config-secrets: {{ .Values.secretsChecksum | quote }}
         {{- end }}
         {{- include "openhands.caBundle.checksumAnnotation" . | nindent 8 }}
+        {{- include "openhands.license.checksumAnnotation" . | nindent 8 }}
     spec:
       terminationGracePeriodSeconds: 60
       serviceAccountName: {{ .Values.serviceAccount.name }}
@@ -90,5 +91,9 @@ spec:
           {{- end }}
         env:
         {{- include "openhands.env" . | nindent 8 }}
+        {{- if and .Values.slack.enabled (not (hasKey (.Values.env | default dict) "SLACK_CONTEXT_MODE")) }}
+        - name: SLACK_CONTEXT_MODE
+          value: {{ .Values.slack.contextMode | quote }}
+        {{- end }}
         {{- include "openhands.caBundle.env" . | nindent 8 }}
 {{- end }}

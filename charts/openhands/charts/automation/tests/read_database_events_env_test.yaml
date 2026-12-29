@@ -1,0 +1,31 @@
+suite: read database events env wiring
+templates:
+  - templates/events-deployment.yaml
+tests:
+  - it: wires read database env vars into automation-events pods
+    set:
+      events.enabled: true
+      gcp.readDbInstance: application-db-read-replica
+      readDatabase.user: automation_readonly_user
+      readDatabase.name: automations
+      readDatabase.secretName: automation-read-db-secret
+      readDatabase.secretKey: db-password
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_GCP_READ_DB_INSTANCE
+            value: application-db-read-replica
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_READ_DB_USER
+            value: automation_readonly_user
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATION_READ_DB_PASS
+            valueFrom:
+              secretKeyRef:
+                name: automation-read-db-secret
+                key: db-password

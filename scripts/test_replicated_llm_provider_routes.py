@@ -249,6 +249,7 @@ def _render_routes(overrides: dict[str, str]) -> tuple[str, list[dict]]:
 
 
 MODEL_FIELDS = {
+    "anthropic": "anthropic_models",
     "openai": "openai_models",
     "deepseek": "deepseek_models",
     "mistral": "mistral_models",
@@ -266,11 +267,37 @@ def test_legacy_model_route_remains_available(provider: str) -> None:
     alias = next(r for r in routes if r["model_name"] == LEGACY_MODEL)
     assert alias["litellm_params"] == visible[0]["litellm_params"]
     assert alias["model_info"] == {
+        **(visible[0].get("model_info", {}) if provider == "openrouter" else {}),
         "openhands_hidden": True,
         "openhands_canonical": visible[0]["model_name"],
     }
     assert default == "litellm_proxy/" + visible[0]["model_name"]
     assert len({r["model_name"] for r in routes}) == len(routes)
+
+
+@pytest.mark.parametrize(
+    "model, output_limit",
+    [
+        ("anthropic/claude-sonnet-4.5", 64_000),
+        ("anthropic/claude-opus-4.7", 128_000),
+        ("anthropic/claude-opus-5.6", 128_000),
+        ("anthropic/claude-sonnet-5.6", 128_000),
+    ],
+)
+def test_openrouter_alias_inherits_token_limits(model: str, output_limit: int) -> None:
+    haiku = "anthropic/claude-haiku-4.5"
+    _, routes = _render_routes(
+        {**PROVIDERS["openrouter"][0], "openrouter_models": f"{model},{haiku}"}
+    )
+    by_name = {r["model_name"]: r for r in routes}
+    limits = {"max_input_tokens": 1_000_000, "max_output_tokens": output_limit}
+    assert by_name[model]["model_info"] == limits
+    assert by_name[LEGACY_MODEL]["model_info"] == {
+        **limits,
+        "openhands_hidden": True,
+        "openhands_canonical": model,
+    }
+    assert "model_info" not in by_name[haiku]
 
 
 @pytest.mark.parametrize("provider", MODEL_FIELDS)
@@ -318,7 +345,29 @@ def test_configured_legacy_name_remains_visible_without_duplicate_alias(
     )
 
 
-@pytest.mark.parametrize("provider", MODEL_FIELDS)
+def test_anthropic_defaults_to_sonnet_5_5() -> None:
+    default, routes = render_routes("anthropic")
+    assert default == "litellm_proxy/claude-sonnet-5-5"
+    assert [r["model_name"] for r in routes] == [
+        "claude-sonnet-5-5",
+        "claude-opus-4-7",
+        LEGACY_MODEL,
+    ]
+
+
+def test_empty_anthropic_list_falls_back_to_default_routes() -> None:
+    default, routes = _render_routes(
+        {**PROVIDERS["anthropic"][0], "anthropic_models": " , \r\n "}
+    )
+    assert default == "litellm_proxy/claude-sonnet-5-5"
+    assert [r["model_name"] for r in routes] == [
+        "claude-sonnet-5-5",
+        "claude-opus-4-7",
+        LEGACY_MODEL,
+    ]
+
+
+@pytest.mark.parametrize("provider", [p for p in MODEL_FIELDS if p != "anthropic"])
 def test_empty_model_list_does_not_create_an_alias(provider: str) -> None:
     _, routes = _render_routes(
         {**PROVIDERS[provider][0], MODEL_FIELDS[provider]: " , \r\n "}
@@ -348,6 +397,8 @@ def exported_secret_env(provider: str) -> frozenset[str]:
             "template",
             "openhands-secrets",
             str(SECRETS_CHART),
+            "--set",
+            "automation.enabled=false",
             "--show-only",
             "templates/litellm-env-secrets.yaml",
             "--values",

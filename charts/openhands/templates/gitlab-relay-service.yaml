@@ -1,0 +1,22 @@
+{{- $relay := include "openhands.gitlabRelay.values" . | fromYaml }}
+{{- if and .Values.enabled $relay.enabled }}
+{{- $name := include "openhands.gitlabRelay.name" . }}
+{{- /* In-cluster only: always ClusterIP, and no Ingress routes to it. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "openhands.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gitlab-relay
+    app: {{ $name }}
+spec:
+  type: ClusterIP
+  ports:
+  - name: https
+    port: 443
+    protocol: TCP
+    targetPort: https
+  selector:
+    app: {{ $name }}
+{{- end }}

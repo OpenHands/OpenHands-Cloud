@@ -7,6 +7,9 @@ network ranges and capacity to the target environment. Set `AKS_VERSION` and
 regional support and quota. The namespaces are fixed to `openhands` and
 `openhands-runtimes`.
 
+An opt-in, evaluation-only Sysbox candidate for a dedicated pool is in
+[`sysbox-eval/`](sysbox-eval/README.md). It leaves the runc baseline unchanged.
+
 ## Optional Azure Disk checks
 
 These helper checks still need validation on a fresh runc installation. Use the

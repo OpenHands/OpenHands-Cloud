@@ -1,0 +1,54 @@
+suite: sandbox pod labels and annotations env
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: renders no extra env by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_LABELS
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_ANNOTATIONS
+          any: true
+
+  - it: renders labels and annotations as JSON with string values
+    set:
+      sandboxPodLabels:
+        team: ml
+        cost-center: 1234
+        example.com/observed: true
+      sandboxPodAnnotations:
+        example.com/owner: platform team
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_LABELS
+            value: '{"cost-center":"1234","example.com/observed":"true","team":"ml"}'
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_ANNOTATIONS
+            value: '{"example.com/owner":"platform team"}'
+
+  - it: an explicit env value wins over the structured value
+    set:
+      sandboxPodLabels:
+        team: ml
+      env:
+        RUNTIME_POD_LABELS: '{"team":"override"}'
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_LABELS
+            value: '{"team":"override"}'
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUNTIME_POD_LABELS
+            value: '{"team":"ml"}'

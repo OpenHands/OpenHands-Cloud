@@ -1,0 +1,43 @@
+{{- if and .Values.enabled .Values.appNetworkPolicy.enabled }}
+{{- /*
+Ingress allowlist for the pods that run the app: every pod except a sandbox.
+runtime-api labels each sandbox pod with runtime_id.
+
+For a request from an address in FORWARDED_ALLOW_IPS, the app takes the
+caller's address from X-Forwarded-For. Where that range covers the pod network,
+a sandbox that connects to the app directly can send the header itself and
+choose the address the audit log records. With this policy a sandbox reaches
+the app only through the ingress controller, which replaces the header.
+
+A caller that is not a pod is blocked too, such as an ingress controller on the
+host network. NetworkPolicies are additive: another policy that selects these
+pods and allows more traffic still applies. Enforcement needs a network plugin
+that implements NetworkPolicy. The kubelet's probes come from the pod's own
+node, which Kubernetes allows regardless of policy.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openhands-app-ingress
+  labels:
+    {{- include "openhands.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - openhands
+          - openhands-integrations
+          - openhands-mcp
+  policyTypes:
+    - Ingress
+  ingress:
+    {{- /* One peer with both selectors means namespace AND label. */}}
+    - from:
+        - namespaceSelector: {}
+          podSelector:
+            matchExpressions:
+              - key: runtime_id
+                operator: DoesNotExist
+{{- end }}

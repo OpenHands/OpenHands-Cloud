@@ -1,4 +1,4 @@
-{{- if and .Values.enabled (include "openhands.keycloakProvisionRealm" .) }}
+{{- if and .Values.enabled (include "openhands.keycloakConfigureClients" .) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -6,6 +6,10 @@ metadata:
   labels:
     {{- include "openhands.labels" . | nindent 4 }}
 data:
+  keycloak-admin-api-scope.sh: |
+    {{- include "openhands.keycloakAdminApiScopeScript" . | nindent 4 }}
+  reconcile-client-permissions.py: |
+    {{- .Files.Get "files/reconcile-client-permissions.py" | nindent 4 }}
   keycloak-config.sh: |
     #!/bin/sh
     set -e
@@ -103,11 +107,76 @@ data:
       esac
     }
 
+    # Bring the default role of realms created from older templates in line with
+    # the current template. Updates don't otherwise touch roles, so apply it
+    # explicitly.
+    harden_default_role() {
+      REALM_URL=$1
+      keycloak_get_optional "$REALM_URL" || return 1
+      DEFAULT_ROLE_ID=$(printf '%s\n' "$RESPONSE" | jq -r '.defaultRole.id // empty') || return 1
+      keycloak_get_optional "$REALM_URL/clients?clientId=realm-management" || return 1
+      REALM_MANAGEMENT_ID=$(printf '%s\n' "$RESPONSE" | jq -r '.[0].id // empty') || return 1
+      if [ -z "$DEFAULT_ROLE_ID" ] || [ -z "$REALM_MANAGEMENT_ID" ]; then
+        echo "ERROR: could not find the realm's default role or its realm-management client." >&2
+        return 1
+      fi
+      COMPOSITES_URL="$REALM_URL/roles-by-id/$DEFAULT_ROLE_ID/composites"
+      keycloak_get_optional "$COMPOSITES_URL/clients/$REALM_MANAGEMENT_ID" || return 1
+      if [ -z "$RESPONSE" ]; then
+        echo "ERROR: Keycloak did not return the default role's realm-management composites." >&2
+        return 1
+      fi
+      printf '%s\n' "$RESPONSE" | jq '[.[] | select(.name == "impersonation")]' \
+        > /tmp/default-role-composites.json || return 1
+      if jq -e 'length > 0' /tmp/default-role-composites.json >/dev/null; then
+        keycloak_write DELETE "$COMPOSITES_URL" /tmp/default-role-composites.json || return 1
+        echo "  Updated the default role."
+      fi
+    }
+
+    # Admins sign in through the master realm, so this realm doesn't use its own
+    # admin console and admin-cli clients. Updates skip built-in clients, so
+    # disable them explicitly.
+    disable_realm_admin_clients() {
+      REALM_URL=$1
+      for ADMIN_CLIENT in admin-cli security-admin-console; do
+        keycloak_get_optional "$REALM_URL/clients?clientId=$ADMIN_CLIENT" || return 1
+        if [ -z "$RESPONSE" ]; then
+          echo "ERROR: Keycloak did not return the realm's $ADMIN_CLIENT client." >&2
+          return 1
+        fi
+        printf '%s\n' "$RESPONSE" | jq '.[] | select(.enabled == true) | .enabled = false' \
+          > /tmp/realm-admin-client.json || return 1
+        if [ -s /tmp/realm-admin-client.json ]; then
+          CLIENT_UUID=$(jq -r '.id' /tmp/realm-admin-client.json) || return 1
+          keycloak_write PUT "$REALM_URL/clients/$CLIENT_UUID" /tmp/realm-admin-client.json || return 1
+          echo "  Disabled client: $ADMIN_CLIENT"
+        fi
+      done
+    }
+
     echo "Waiting for Keycloak to be ready..."
     until curl --output /dev/null --silent --head --fail $KEYCLOAK_SERVER_URL; do
         echo '.'
         sleep 5
     done
+
+    reconcile_client_permissions() {
+      printf '%s\n' "$ACCESS_TOKEN" | python /scripts/reconcile-client-permissions.py
+    }
+
+    if [ "${KEYCLOAK_CLIENTS_ONLY:-false}" = true ]; then
+      if ACCESS_TOKEN=$(provisioning_token) && curl -fsS -o /dev/null \
+          -H "Authorization: Bearer $ACCESS_TOKEN" \
+          "$KEYCLOAK_SERVER_URL/admin/realms/$KEYCLOAK_REALM_NAME"; then
+        :
+      else
+        KEYCLOAK_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_UI_PASSWORD:-$KEYCLOAK_ADMIN_PASSWORD}
+        refresh_access_token
+      fi
+      reconcile_client_permissions
+      exit 0
+    fi
 
     USE_PROVISIONER=false
     if ACCESS_TOKEN=$(provisioning_token) && curl -fsS -o /dev/null \
@@ -118,6 +187,11 @@ data:
       ACCESS_TOKEN=$(curl -s -X POST "$KEYCLOAK_SERVER_URL/realms/master/protocol/openid-connect/token" -H "Content-Type: application/x-www-form-urlencoded" -d "client_id=admin-cli" -d "grant_type=password" -d "username=tmpadmin" -d "password=$KEYCLOAK_ADMIN_PASSWORD" | jq -r '.access_token')
       if [ "$ACCESS_TOKEN" = "null" ]; then
         NEW_ACCESS_TOKEN=$(curl -s -X POST "$KEYCLOAK_SERVER_URL/realms/master/protocol/openid-connect/token" -H "Content-Type: application/x-www-form-urlencoded" -d "client_id=admin-cli" -d "grant_type=password" -d "username=admin" -d "password=$KEYCLOAK_ADMIN_PASSWORD" | jq -r '.access_token')
+        # An earlier deploy moved the admin login to the console password; Keycloak 26.8.2 then
+        # rejects the provisioner until this run adds its kc-admin-api scope.
+        if [ "$NEW_ACCESS_TOKEN" = "null" ] && [ -n "${KEYCLOAK_ADMIN_UI_PASSWORD:-}" ]; then
+          NEW_ACCESS_TOKEN=$(curl -s "$KEYCLOAK_SERVER_URL/realms/master/protocol/openid-connect/token" --data-urlencode client_id=admin-cli --data-urlencode grant_type=password --data-urlencode username=admin --data-urlencode "password=$KEYCLOAK_ADMIN_UI_PASSWORD" | jq -r '.access_token')
+        fi
         if [ "$NEW_ACCESS_TOKEN" = "null" ]; then
           echo "Couldn't login using either the \"admin\" or \"tmpadmin\" accounts."
           exit 1;
@@ -206,6 +280,12 @@ data:
         echo "$RESPONSE" | jq '[.]' > "$ADMIN_CREDENTIAL_DIR/role.json"
         keycloak_write POST "$KC_MASTER/users/$PROVISIONER_USER_ID/role-mappings/realm" "$ADMIN_CREDENTIAL_DIR/role.json"
         keycloak_write POST "$KC_MASTER/clients/$PROVISIONER_ID/scope-mappings/realm" "$ADMIN_CREDENTIAL_DIR/role.json"
+        # Keycloak 26.8.2+ rejects Admin REST API tokens without the kc-admin-api scope; older versions lack it.
+        keycloak_get_optional "$KC_MASTER/client-scopes"
+        ADMIN_API_SCOPE_ID=$(echo "$RESPONSE" | jq -r '.[] | select(.name == "kc-admin-api") | .id')
+        if [ -n "$ADMIN_API_SCOPE_ID" ]; then
+          keycloak_write PUT "$KC_MASTER/clients/$PROVISIONER_ID/default-client-scopes/$ADMIN_API_SCOPE_ID" /dev/null
+        fi
         USE_PROVISIONER=true
       fi
       refresh_access_token
@@ -228,6 +308,14 @@ data:
       fi
     fi
 
+    # This pod can start before the new Keycloak replaces the old one, so wait for it and make sure
+    # the provisioner can use its Admin REST API.
+    if [ "${KEYCLOAK_NEEDS_ADMIN_API_SCOPE:-false}" = true ]; then
+      MODE=fix NEEDS_ADMIN_API_SCOPE=true TARGET_VERSION="$KEYCLOAK_TARGET_VERSION" \
+        sh "${KEYCLOAK_ADMIN_API_SCOPE_SCRIPT:-/scripts/keycloak-admin-api-scope.sh}"
+      refresh_access_token
+    fi
+
     ERROR_MESSAGE=$(curl -s "$KEYCLOAK_SERVER_URL/admin/realms/$KEYCLOAK_REALM_NAME" -H "Authorization: Bearer $ACCESS_TOKEN" | jq -r '.error')
     echo "Error message: $ERROR_MESSAGE"
     export GITHUB_BASE_URL=""
@@ -240,7 +328,7 @@ data:
     export BITBUCKET_DATA_CENTER_HOST=${BITBUCKET_DATA_CENTER_HOST:-"placeholder.invalid"}
     export GITLAB_HOST=${GITLAB_HOST:-"gitlab.com"}
     export AZURE_DEVOPS_TENANT_ID=${AZURE_DEVOPS_TENANT_ID:-"common"}
-    envsubst '$WEB_HOST,$AUTH_WEB_HOST,$LAMINAR_WEB_HOST,$KEYCLOAK_REALM_NAME,$KEYCLOAK_CLIENT_ID,$KEYCLOAK_CLIENT_SECRET,$GITHUB_APP_CLIENT_ID,$GITHUB_APP_CLIENT_SECRET,$GITLAB_APP_CLIENT_ID,$GITLAB_APP_CLIENT_SECRET,$GITLAB_HOST,$BITBUCKET_APP_CLIENT_ID,$BITBUCKET_APP_CLIENT_SECRET,$GITHUB_BASE_URL,$KEYCLOAK_SMTP_PASSWORD,$BITBUCKET_DATA_CENTER_HOST,$BITBUCKET_DATA_CENTER_CLIENT_ID,$BITBUCKET_DATA_CENTER_CLIENT_SECRET,$AZURE_DEVOPS_TENANT_ID,$AZURE_DEVOPS_CLIENT_ID,$AZURE_DEVOPS_CLIENT_SECRET'< /realm-template/allhands-realm-github-provider.json.tmpl > /tmp/allhands-realm-github-provider.json
+    envsubst '$WEB_HOST,$AUTH_WEB_HOST,$KEYCLOAK_REALM_NAME,$KEYCLOAK_CLIENT_ID,$KEYCLOAK_CLIENT_SECRET,$GITHUB_APP_CLIENT_ID,$GITHUB_APP_CLIENT_SECRET,$GITLAB_APP_CLIENT_ID,$GITLAB_APP_CLIENT_SECRET,$GITLAB_HOST,$BITBUCKET_APP_CLIENT_ID,$BITBUCKET_APP_CLIENT_SECRET,$GITHUB_BASE_URL,$KEYCLOAK_SMTP_PASSWORD,$BITBUCKET_DATA_CENTER_HOST,$BITBUCKET_DATA_CENTER_CLIENT_ID,$BITBUCKET_DATA_CENTER_CLIENT_SECRET,$AZURE_DEVOPS_TENANT_ID,$AZURE_DEVOPS_CLIENT_ID,$AZURE_DEVOPS_CLIENT_SECRET'< /realm-template/allhands-realm-github-provider.json.tmpl > /tmp/allhands-realm-github-provider.json
     # Apply realm SSO session lifetimes (seconds) on top of the rendered realm
     # JSON. These are numeric realm-level fields, so they are set with jq (the
     # template must stay valid JSON) and flow through both the create path and
@@ -287,12 +375,27 @@ data:
 
       # 1. Update realm-level settings only (token lifespans, login config, SMTP, etc.).
       #    Strip all sub-resource collections to avoid side effects.
+      #    An admin's event settings must survive this update, so they are not
+      #    sent. A realm whose saved events were never set up (off, no event
+      #    types, no expiration) takes the template's values once: that turns
+      #    on the saved login failures the Audit Log reads.
+      EVENT_SETTINGS='.eventsListeners, .adminEventsEnabled, .adminEventsDetailsEnabled'
+      LIVE_REALM=""
+      if keycloak_get_optional "$KC_REALM"; then
+        LIVE_REALM=$RESPONSE
+      fi
+      # A realm that cannot be read counts as set up, so nothing is sent.
+      if ! printf '%s\n' "$LIVE_REALM" | jq -e '(.eventsEnabled == false)
+          and (((.enabledEventTypes // []) | length) == 0)
+          and ((.eventsExpiration // 0) == 0)' >/dev/null 2>&1; then
+        EVENT_SETTINGS="$EVENT_SETTINGS, .eventsEnabled, .enabledEventTypes, .eventsExpiration"
+      fi
       jq 'del(.clients, .clientScopes, .roles, .groups, .defaultRole,
              .scopeMappings, .clientScopeMappings, .identityProviders,
              .identityProviderMappers, .authenticationFlows, .authenticatorConfig,
              .requiredActions, .components, .defaultDefaultClientScopes,
              .defaultOptionalClientScopes, .clientProfiles, .clientPolicies,
-             .keycloakVersion, .id)' $REALM_JSON > /tmp/realm-settings.json
+             .keycloakVersion, .id, '"$EVENT_SETTINGS"')' $REALM_JSON > /tmp/realm-settings.json
       if [ ! -s /tmp/realm-settings.json ]; then
         echo "Error: Failed to generate realm settings JSON"
         exit 1
@@ -369,11 +472,20 @@ data:
         done
       done
 
+      # 5. Bring the default role in line with the realm template.
+      harden_default_role "$KC_REALM" || exit 1
+
+      # 6. Disable the realm's unused admin console and admin-cli clients.
+      disable_realm_admin_clients "$KC_REALM" || exit 1
+
       # Each step above is idempotent — PUTs and POSTs can safely be rerun.
       # If the script fails midway, the next pod restart will re-apply all steps
       # from the beginning without side effects.
       echo "Updated allhands realm configuration."
     fi
+
+    refresh_access_token
+    reconcile_client_permissions
 
     {{- if and .Values.enterpriseSSO.enabled .Values.enterpriseSSO.idpMetadataUrl }}
     # Enterprise SSO: upsert the enterprise_sso SAML identity provider from the

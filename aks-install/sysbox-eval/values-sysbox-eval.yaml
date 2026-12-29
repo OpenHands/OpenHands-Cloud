@@ -1,0 +1,13 @@
+# Evaluation only. Apply AFTER aks-install/values.yaml.tmpl output to send
+# sandboxes to the dedicated Sysbox evaluation pool. Remove this overlay to
+# return to the runc baseline. No credentials belong in this file.
+runtime-api:
+  env:
+    RUNTIME_CLASS: sysbox-runc
+    # runtime-api then sets hostUsers: false on sysbox-runc sandboxes.
+    SET_HOST_USERS: "true"
+    # The readiness label is the scheduling gate; only the node-gate registrar
+    # sets it, after verifying the runtime. Never drop it from this selector.
+    RUNTIME_NODE_SELECTOR: '{"openhands.dev/sysbox-eval":"true","node-restriction.kubernetes.io/openhands-sysbox-runtime":"verified"}'
+    # Tolerates the dedicated-pool taint only.
+    RUNTIME_TOLERATIONS: '[{"key":"openhands.dev/sysbox-eval","operator":"Equal","value":"true","effect":"NoSchedule"}]'

@@ -1,7 +1,16 @@
 #!/usr/bin/env -S uv run
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["PyGithub", "requests", "fastapi", "uvicorn"]
+# dependencies = [
+#   "PyGithub",
+#   "requests",
+#   "fastapi",
+#   # 1.46.0 made get_logger()'s version/provider keyword-only; FastAPI's native
+#   # telemetry middleware still passes them positionally and every callback
+#   # request fails. Remove once FastAPI is fixed (see test-scripts.yml).
+#   "opentelemetry-api<1.46",
+#   "uvicorn",
+# ]
 # ///
 """Create GitHub App credentials for chart-bump repository_dispatch senders."""
 

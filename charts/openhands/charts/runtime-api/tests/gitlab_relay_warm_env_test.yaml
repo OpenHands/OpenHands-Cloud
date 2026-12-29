@@ -1,0 +1,41 @@
+suite: GitLab relay NO_PROXY in the warm-runtime env
+templates:
+  - templates/warm-runtimes-configmap.yaml
+set:
+  warmRuntimes.enabled: true
+  global.agentServerEnv.HTTPS_PROXY: http://proxy.corp.example:3128
+  global.agentServerEnv.NO_PROXY: localhost,svc
+tests:
+  - it: keeps the warm env unchanged while the relay is off
+    asserts:
+      - matchRegex:
+          path: data["warm-runtimes.json"]
+          pattern: '"NO_PROXY":"localhost,svc"'
+
+  - it: appends the exact relay hostname, as the app does
+    set:
+      global.gitlabRelay.enabled: true
+      global.gitlabRelay.baseUrl: https://openhands-gitlab-relay.openhands.svc.cluster.local:443/api/git-relay/gitlab
+    asserts:
+      - matchRegex:
+          path: data["warm-runtimes.json"]
+          pattern: '"NO_PROXY":"localhost,svc,openhands-gitlab-relay.openhands.svc.cluster.local"'
+
+  - it: adds nothing when the sandbox env sets no proxy
+    set:
+      global.agentServerEnv.HTTPS_PROXY: ""
+      global.gitlabRelay.enabled: true
+      global.gitlabRelay.baseUrl: https://openhands-gitlab-relay.openhands.svc.cluster.local/api/git-relay/gitlab
+    asserts:
+      - matchRegex:
+          path: data["warm-runtimes.json"]
+          pattern: '"NO_PROXY":"localhost,svc"'
+
+  - it: never carries the runtime-api service key into warm sandboxes
+    set:
+      global.gitlabRelay.enabled: true
+      global.gitlabRelay.baseUrl: https://openhands-gitlab-relay.openhands.svc.cluster.local:443/api/git-relay/gitlab
+    asserts:
+      - notMatchRegex:
+          path: data["warm-runtimes.json"]
+          pattern: SANDBOX_API_KEY

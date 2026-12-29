@@ -1,11 +1,21 @@
-# OpenHands Cloud Helm Chart
+# OpenHands Enterprise Helm Chart
 
 This Helm chart deploys the complete OpenHands stack, including all required dependencies. It's designed to be a one-stop solution for deploying OpenHands in a Kubernetes environment.
+
+## Enterprise policy defaults
+
+By default the chart hides personal LLM key editing and the Billing page, and
+disables email changes. It shows the Automations page only when the app has a
+service URL. Explicit `env` overrides win. See
+[enterprise-defaults.md](enterprise-defaults.md) before you upgrade.
+
+Local Automations defaults on and needs configuration before the chart can
+render. See [Automations chart configuration](#automations-chart-configuration).
 
 ## Prerequisites
 
 - Kubernetes 1.19+
-- Helm 3.2.0+
+- Helm 3.18.4 (CI baseline; older versions are not qualified here), or compatible Helm 4
 - Ingress controller (recommended: Traefik)
 - A TLS solution for certificates (recommended: cert-manager)
 
@@ -17,6 +27,109 @@ This Helm chart deploys the complete OpenHands stack, including all required dep
 
 See the [values.yaml](values.yaml) file for the full list of configurable parameters.
 Make sure to update all values marked with "REQUIRED" comments.
+
+### Sandbox disruption budgets
+
+Set `runtime-api.env.RUNTIME_PDB_MAX_UNAVAILABLE` to a nonnegative integer to
+control each sandbox's PodDisruptionBudget, including warm sandboxes.
+The default is `0`, which blocks voluntary eviction of single-replica sandboxes.
+
+```yaml
+runtime-api:
+  env:
+    RUNTIME_PDB_MAX_UNAVAILABLE: "1"
+```
+
+With `1`, node drains can evict a sandbox, interrupting running processes and
+connections. A replacement pod can start when storage and scheduling constraints
+permit. In-memory state does not survive eviction; local volumes can prevent
+rescheduling onto another node.
+
+It applies only to newly created budgets.
+
+### Workspace init image
+
+Set `runtime-api.env.RUNTIME_INIT_IMAGE` to use a mirrored BusyBox image for
+PVC-backed sandbox initialization. The default is `busybox:1.36`. A full image
+reference can include a tag, registry port, or `@sha256:` digest.
+
+```yaml
+runtime-api:
+  env:
+    RUNTIME_INIT_IMAGE: registry.example.com/mirror/busybox:1.36
+    RUNTIME_IMAGE_PULL_SECRETS: sandbox-registry-secret
+```
+
+Use a BusyBox-compatible image; the init container needs its shell and filesystem
+utilities. Create pull secrets in the sandbox namespace. The setting applies to
+new pod templates, including warm pods and templates rebuilt on resume. Existing
+pods keep their image. FUSE-backed sandboxes do not use this init container.
+
+The runtime-api image must support `RUNTIME_INIT_IMAGE`; older images ignore the
+setting. If initialization fails after an override, restore a reachable,
+compatible image and recreate the affected sandbox pod.
+
+### Sandbox pod labels and annotations
+
+Set `runtime-api.sandboxPodLabels` and `runtime-api.sandboxPodAnnotations` to
+add metadata to every sandbox pod, for example to select them in a logging or
+monitoring stack.
+
+```yaml
+runtime-api:
+  sandboxPodLabels:
+    team: ml
+    example.com/cost-center: "1234"
+  sandboxPodAnnotations:
+    example.com/owner: platform
+```
+
+Values are rendered as strings. runtime-api sets `runtime_id`, `session_id`,
+`api_key_name` and the CRI-O user-namespace annotation itself; those keys are
+ignored with a warning in the runtime-api log. Sandbox selectors, cleanup and
+warm-pool claims depend on them, so they cannot be overridden. To make sandboxes
+evictable during node drains, use
+[sandbox disruption budgets](#sandbox-disruption-budgets) instead.
+
+Metadata applies to sandbox pods created after the change, including warm pods
+as the pool refills. Existing pods, and paused sandboxes when they resume, keep
+their current metadata. Invalid label keys or values stop runtime-api and its
+cleanup jobs at startup, with the offending key in the log; the previous
+runtime-api pod keeps serving until the configuration is fixed.
+
+The runtime-api image must support `RUNTIME_POD_LABELS` and
+`RUNTIME_POD_ANNOTATIONS`; older images ignore them.
+
+### License
+
+An upcoming release will enforce the OpenHands Enterprise license through
+Customer Center. Set your license now so the upgrade to that release doesn't
+change anything for your users. Until then, an install without a license keeps
+working, and `helm install` and `helm upgrade` print a warning.
+
+Set the license key from Customer Center:
+
+```yaml
+license:
+  key: <license-key>
+```
+
+If the install can't reach Customer Center, download an offline license file
+from Customer Center and pass it instead:
+
+```bash
+helm upgrade openhands ... --set-file license.offlineLicense=<path-to-offline-license>
+```
+
+The chart stores either one in the `openhands-license` Secret. To manage the
+Secret yourself, create it with a `license-key` or `offline-license` entry, set
+`license.existingSecret` to its name, and restart the openhands pods after you
+change it:
+
+```bash
+kubectl create secret generic my-license -n openhands \
+  --from-literal=license-key=<license-key>
+```
 
 ### Organization condenser defaults
 
@@ -52,6 +165,108 @@ installs expose this as **Analytics Configuration → ClickHouse Diagnostic Log
 Retention**, defaulting to 3 days. See
 [ClickHouse diagnostic log retention](../../docs/clickhouse-diagnostic-log-retention.md)
 for cleanup commands and support-bundle details.
+
+### GitLab HTTPS relay
+
+Off by default. With `global.gitlabRelay.enabled: true`, the chart runs a
+dedicated relay Deployment (`openhands-gitlab-relay`) from the Enterprise image
+with `python -m server.gitlab_relay`. Sandboxes reach it directly over TLS
+through a ClusterIP Service on port 443, so the relay sees each sandbox's own
+pod IP. No Ingress routes to it. See `examples/gitlab-relay.yaml`.
+
+What the chart renders:
+
+- The relay Deployment. It terminates TLS with an existing `kubernetes.io/tls`
+  Secret (`global.gitlabRelay.tls.existingSecret`), mounted read-only on the
+  relay pods only. It inherits only the app env listed in
+  `global.gitlabRelay.inheritedEnv` plus `GITLAB_RELAY_*`, `RUNTIME`, the
+  app's native OAuth flags, `SANDBOX_REMOTE_RUNTIME_API_URL`, and
+  `SANDBOX_API_KEY` from the existing
+  `sandbox-api-key` Secret (for pod identity calls to runtime-api; rendering
+  fails if that key would be a literal or would reach sandbox env), runs no migrations,
+  init containers or periodic jobs, and mounts no Kubernetes API token.
+  `/health` (HTTPS) is its liveness probe. The chart sets the listener
+  settings (`GITLAB_RELAY_LISTEN_HOST=0.0.0.0`, `GITLAB_RELAY_LISTEN_PORT=8443`,
+  `GITLAB_RELAY_TLS_CERT_FILE`, `GITLAB_RELAY_TLS_KEY_FILE` from the mounted
+  Secret) once, in step with the container port, probes, Service and
+  NetworkPolicies; rendering fails if `env` sets any of them.
+- `GITLAB_RELAY_ENABLED`, `GITLAB_RELAY_BASE_URL`,
+  `GITLAB_RELAY_DIRECT_LISTENER=true` and, when listed,
+  `GITLAB_RELAY_ENFORCED_ORG_IDS` on the web/API pods and the relay. Each
+  `global.gitlabRelay.enforcedOrgIds` entry must be an organization UUID in
+  canonical `8-4-4-4-12` form or exactly `*` (every organization); the app
+  would treat any other entry as `*`, so rendering fails on it, and on
+  `env.GITLAB_RELAY_ENFORCED_ORG_IDS`, which would replace the validated list.
+- A NetworkPolicy that admits only sandbox pods
+  (`global.gitlabRelay.sandboxPodSelector` in the sandbox namespace) on the
+  listener port, and an egress rule to the relay in the sandbox policy when
+  `sandboxNetworkPolicy.enabled` is true.
+- When the sandbox env (`global.agentServerEnv`) sets a forward proxy, the
+  exact relay hostname appended to its `NO_PROXY` (existing entries kept), on
+  the app's `OH_AGENT_SERVER_ENV` and the warm-runtime env alike.
+
+Rendering fails unless GitLab is enabled, runtime-api runs in this cluster with
+`runtime-api.podIdentity.enabled`, `baseUrl` is the relay Service's in-cluster
+HTTPS URL ending in `/api/git-relay/gitlab`, the TLS Secret is named, and
+sandboxes mount a CA bundle (`runtime-api.env.ADDITIONAL_CONFIGMAPS`, from a
+ConfigMap that must exist in the sandbox namespace) whose file
+`global.gitlabRelay.sandboxCAFile` names by absolute path. The app receives
+that path as `GITLAB_RELAY_SANDBOX_CA_FILE`, and each brokered sandbox sets it
+as `http.<relay repository URL>.sslCAInfo` before its first clone, fetch or
+push (again on owner resume). Only git traffic to the relay uses that CA;
+other remotes keep their default trust.
+
+Upgrading a relay configuration that set `global.agentServerEnv.GIT_SSL_CAINFO`:
+set `global.gitlabRelay.sandboxCAFile` to the same path, then remove
+`GIT_SSL_CAINFO`. Git lets `GIT_SSL_CAINFO` override the scoped setting, so
+rendering fails when an effective sandbox `GIT_SSL_CAINFO` differs from the
+effective relay CA (`env.GITLAB_RELAY_SANDBOX_CA_FILE` when set, otherwise
+`sandboxCAFile`; it must be a literal absolute path). Two values are checked:
+the app's sandbox env after its merge (`env.OH_AGENT_SERVER_ENV` <
+`global.agentServerEnv` < `agentServerEnv`), so a shadowed value is ignored;
+and `global.agentServerEnv`, which runtime-api copies into the warm-runtime env
+even where `agentServerEnv` shadows it for the app.
+
+Operator override: setting `GIT_SSL_CAINFO` to the same path as the relay CA
+is accepted, and makes git use that bundle for every HTTPS remote in sandboxes,
+not only the relay. With the relay disabled, `GIT_SSL_CAINFO` is not checked.
+
+The relay uses the app's effective `RUNTIME=remote` and requires native
+OAuth. The chart defaults to `env.ENABLE_OAUTH_V2_LOGIN: "true"`.
+`env.OH_WEB_CLIENT_FEATURE_FLAGS_ENABLE_OAUTH_V2_LOGIN` takes precedence
+when set. If your deployment overrides native OAuth to off, enable native
+OAuth and verify sign-in before enabling the relay.
+
+Runtime API checks the Pod → ReplicaSet → Deployment ownership chain. In
+addition to its existing Pod and Deployment reads, its service account needs
+`get` on `apps/replicasets` in the sandbox namespace. Use one of these options:
+
+- With `runtime-api.serviceAccount.createRBAC=true`, the chart includes the
+  ReplicaSet read when `runtime-api.podIdentity.enabled=true`.
+- With `runtime-api.serviceAccount.createRBAC=false`, set
+  `runtime-api.podIdentity.createNamespacedReplicaSetRBAC=true` to let Helm
+  create only the get-only Role and RoleBinding for the existing Runtime API
+  service account. The Role and RoleBinding live in the effective
+  sandbox namespace, and the subject lives in the release namespace.
+- If you manage the Role and RoleBinding outside Helm, keep
+  `createNamespacedReplicaSetRBAC` off. Grant the Runtime API service account
+  in the release namespace `get` on `apps/replicasets` in each sandbox
+  namespace it manages. The relay and sandbox pods do not need this permission.
+
+The effective sandbox namespace is `runtime-api.env.K8S_NAMESPACE`, then
+`runtime-api.sandbox_namespace`, then the release namespace.
+
+To use an existing CA ConfigMap in the release namespace, set
+`caBundle.enabled=true` and `caBundle.createTrustManagerBundle=false`.
+The app and relay mount the ConfigMap specified by `caBundle.name` and
+`caBundle.key`. Provision the sandbox CA ConfigMap in the sandbox namespace
+and mount it through `runtime-api.env.ADDITIONAL_CONFIGMAPS`.
+
+Check on the live cluster: the relay sees sandbox pod IPs as the peer (no
+service mesh sidecar, SNAT or proxy on the path), the network plugin enforces
+NetworkPolicy, and no other NetworkPolicy that selects the relay pods allows
+more. NetworkPolicies add up, so this chart's policy cannot narrow another
+one. Restart the relay Deployment after rotating its TLS Secret.
 
 ### TLS and Certificate Configuration
 
@@ -537,6 +752,18 @@ To use an external PostgreSQL database instead of deploying one with the chart:
        DB_NAME: runtime_api_db
    ```
 
+### Upgrading Bundled MinIO
+
+The first upgrade that sets `GOMAXPROCS` replaces the bundled MinIO pod.
+If `minio.persistence.enabled` is `false`, Kubernetes deletes the stored objects
+with the old pod. Back up any objects you need to keep before upgrading.
+Replicated installs use a persistent volume claim for MinIO.
+
+If the effective `GOMAXPROCS` is 202 or higher, the chart sets
+`MINIO_API_TRANSITION_WORKERS` to the minimum that MinIO accepts.
+To keep a higher worker count, set `minio.environment.MINIO_API_TRANSITION_WORKERS`
+in your values.
+
 ### Bring Your Own S3-Compatible Storage
 
 To use an external S3 (or S3-compatible) store instead of the bundled MinIO,
@@ -704,6 +931,420 @@ runtime-api:
 
 > **Note:** The VolumeSnapshot CRDs must be installed in your cluster. Most managed Kubernetes services (GKE, EKS) include these by default. If not, see the [Kubernetes VolumeSnapshot documentation](https://kubernetes.io/docs/concepts/storage/volume-snapshots/).
 
+### Sandbox Network Isolation
+
+We recommend restricting sandbox network access with the chart's sandbox egress NetworkPolicy. With
+the policy enabled, sandboxes can reach the internet, cluster DNS, your ingress controller, and the
+bundled LiteLLM and Laminar. They can't reach node, pod, or VPC-internal addresses, which include
+the kubelet, cloud metadata servers, other sandboxes, the application's databases, and the
+Kubernetes API server when its endpoint is private. Some network plugins, including the VPC CNI on
+EKS, always allow a pod to reach the node it runs on, so on those clusters sandboxes can still reach
+their own node. The policy selects only sandbox pods in runtime-api's sandbox namespace
+(`runtime-api.sandbox_namespace`), so the other pods in that namespace are unaffected.
+
+The policy requires a network plugin that enforces NetworkPolicy:
+
+- **GKE**: Dataplane V2, or network policy enforcement (`--enable-network-policy`).
+- **EKS**: The VPC CNI with `enableNetworkPolicy` set to `"true"`.
+- **AKS**: Azure CNI Powered by Cilium, Calico, or Azure Network Policy Manager.
+- **OpenShift**: OVN-Kubernetes, the default plugin.
+
+Flannel alone doesn't enforce NetworkPolicy.
+
+To enable the policy, review these settings under `sandboxNetworkPolicy` in `values.yaml` against
+your cluster:
+
+- `internet.blockedCIDRs`: Add your node, pod, and Service CIDRs if any fall outside the defaults.
+  If your Kubernetes API server endpoint is public, add its IP
+  (`kubectl -n default get endpointslices -l kubernetes.io/service-name=kubernetes`).
+- `ingressController`: Match your ingress controller's pods and container ports. Sandboxes reach
+  runtime URLs and the app at their public hostnames. If those hostnames resolve to an internal
+  load balancer or to node IPs (a NodePort or hostPort ingress controller), add those addresses as
+  `ipBlock` entries and add the ports that clients connect to, usually 80 and 443.
+- `extraEgress`: Add the internal destinations that sandboxes need, such as git servers, proxies,
+  package mirrors, and private LLM endpoints.
+- `ipv6.enabled`: Set to `true` on IPv6 and dual-stack clusters. If your nodes or pods use global
+  IPv6 addresses, add those ranges to `ipv6.blockedCIDRs`.
+
+```yaml
+sandboxNetworkPolicy:
+  enabled: true
+  extraEgress:
+    - to:
+        - ipBlock:
+            cidr: 10.20.0.15/32  # Internal git server
+      ports:
+        - protocol: TCP
+          port: 443
+```
+
+The `dns` and `ingressController` rules use the NetworkPolicy egress rule format. When you
+override `to` or `ports`, your list replaces the default list.
+
+#### GKE
+
+The defaults work on GKE. If your cluster uses NodeLocal DNSCache without Dataplane V2 and its
+Service range is private, add the kube-dns Service IP
+(`kubectl -n kube-system get svc kube-dns`) to the DNS rule:
+
+```yaml
+sandboxNetworkPolicy:
+  enabled: true
+  dns:
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchExpressions:
+            - key: k8s-app
+              operator: In
+              values: [kube-dns, node-local-dns]
+      - ipBlock:
+          cidr: 10.3.0.10/32  # Your kube-dns Service IP
+```
+
+#### EKS
+
+Sandboxes reach an internet-facing load balancer through the internet rule. For an internal load
+balancer, add its subnets to `ingressController` as described above.
+
+In its default `standard` mode, the VPC CNI allows all traffic from a new pod until it applies the
+pod's policies, which takes a few seconds. To block traffic until then, set
+`NETWORK_POLICY_ENFORCING_MODE` to `strict`. Strict mode requires a network policy for every pod
+in the cluster.
+
+#### AKS
+
+The defaults block `168.63.129.16`, the Azure platform endpoint. If your node pools use LocalDNS,
+add its addresses to the DNS rule:
+
+```yaml
+sandboxNetworkPolicy:
+  enabled: true
+  dns:
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchExpressions:
+            - key: k8s-app
+              operator: In
+              values: [kube-dns, node-local-dns]
+      - ipBlock:
+          cidr: 169.254.10.10/32
+      - ipBlock:
+          cidr: 169.254.10.11/32
+```
+
+With Azure CNI Powered by Cilium, LocalDNS also needs the policy described in
+[Microsoft's LocalDNS guidance](https://learn.microsoft.com/en-us/azure/aks/azure-cni-powered-by-cilium#is-aks-local-dns-supported-with-azure-cni-powered-by-cilium).
+
+#### OpenShift
+
+OpenShift serves cluster DNS from the `openshift-dns` namespace on port 5353. This example also
+allows the default OpenShift router:
+
+```yaml
+sandboxNetworkPolicy:
+  enabled: true
+  dns:
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: openshift-dns
+    ports:
+      - protocol: UDP
+        port: 5353
+      - protocol: TCP
+        port: 5353
+  ingressController:
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: openshift-ingress
+        podSelector:
+          matchLabels:
+            ingresscontroller.operator.openshift.io/deployment-ingresscontroller: default
+    ports:
+      - protocol: TCP
+        port: 80
+      - protocol: TCP
+        port: 443
+```
+
+If the router uses the `HostNetwork` endpoint publishing strategy, allow your node CIDR instead,
+as described in the next section.
+
+#### On-Premises and Other Clusters
+
+If your ingress controller listens on node IPs through a NodePort or hostPort, add your node CIDR
+and the ports that clients connect to:
+
+```yaml
+sandboxNetworkPolicy:
+  enabled: true
+  ingressController:
+    to:
+      - namespaceSelector: {}
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: traefik
+      - ipBlock:
+          cidr: 10.0.1.0/24  # Your node CIDR
+    ports:
+      - protocol: TCP
+        port: 8000
+      - protocol: TCP
+        port: 8443
+      - protocol: TCP
+        port: 80
+      - protocol: TCP
+        port: 443
+```
+
+### Client IP Addresses
+
+By default the app records the address that connects to it. Behind an ingress controller, that is
+the controller's address. The audit log then shows the same IP address for every event, and the
+per-IP rate limit counts all users as one caller.
+
+To record the caller's address, list the proxies that the app should trust:
+
+```yaml
+env:
+  FORWARDED_ALLOW_IPS: "10.42.0.0/24"  # Your ingress controller's addresses
+```
+
+The value is a comma-separated list of IP addresses and CIDR ranges. For a request from one of
+them, the app takes the caller's address from `X-Forwarded-For` and the scheme from
+`X-Forwarded-Proto`. The recorded IP address is reliable only when all three of these hold:
+
+- **Only the ingress controller is trusted.** Any workload in the range that can reach the app's
+  port directly can send its own `X-Forwarded-For` and choose the address that is recorded.
+  Sandboxes run agent code, and by default they run in the release namespace and can reach
+  `openhands-service`. If the range includes sandbox pods, as the whole pod CIDR does, a sandbox can
+  forge the IP address in the audit log. If your ingress controller has no address range of its
+  own, enable [Sandbox Network Isolation](#sandbox-network-isolation) first, so that sandboxes
+  reach the app only through the ingress controller. If the controller runs on the pod network, you
+  can set `appNetworkPolicy.enabled: true` instead. The app's pods then accept connections from
+  every pod except a sandbox, and from no caller that isn't a pod. Other workloads in the range can
+  still set the address.
+- **The ingress controller sees the caller.** A `LoadBalancer` or `NodePort` Service with
+  `externalTrafficPolicy: Cluster`, the default, replaces the caller's address with a node address,
+  and the app records that. Set `externalTrafficPolicy: Local` on the controller's Service, and run
+  the controller on every node that receives traffic.
+- **The ingress controller replaces the header.** Traefik and ingress-nginx ignore an
+  `X-Forwarded-For` sent by a client unless you configure them to trust it
+  (`forwardedHeaders.trustedIPs`, `use-forwarded-headers`). If you do, trust only your load
+  balancer.
+
+### Secret Proxy (beta)
+
+Off by default. Setting `secretProxy.enabled: true` deploys a managed
+[Iron Proxy](https://docs.iron.sh/deploy/kubernetes) that sandboxes of one named
+Sandbox Spec can use as their HTTPS proxy. The proxy pulls its policy from the
+OpenHands app. Leaving it disabled renders nothing and changes no existing env.
+
+When enabled, the chart renders:
+
+- The `openhands-secret-proxy` ServiceAccount, Deployment and ClusterIP Service,
+  in the release namespace. The Service exposes only the CONNECT listener
+  (`tunnelPort`, default 8443) and the HTTP listener (`httpPort`, default 8080).
+- The `openhands-secret-proxy-ingress` NetworkPolicy. It admits only pods in the
+  sandbox namespace labeled
+  `sandbox.openhands.dev/egress-group: <secretProxy.sandbox.egressGroup>`, and
+  only on those two ports.
+- When `sandboxNetworkPolicy.enabled`, the `openhands-secret-proxy-sandbox-egress`
+  NetworkPolicy in the sandbox namespace. It lets the same labeled pods reach
+  the proxy, which the sandbox egress policy otherwise blocks as a pod address.
+- When the chart manages the root Ingress, it sends `/api/secret-proxy` to a
+  backend with no endpoints. Iron Proxy syncs directly through the in-cluster
+  OpenHands Service. Verify your ingress controller rejects the route without
+  falling back to the app. If you manage your own ingress or gateway, block
+  this path and its subpaths there before enabling the beta.
+- `SECRET_PROXY_ENABLED=true`, `SECRET_PROXY_CONTROL_TOKEN` (from the existing
+  token Secret) and `SECRET_PROXY_REQUIRED_EGRESS_GROUP` on the app. These go
+  through the chart's env de-duplication, so a key in `env` overrides any of
+  them. The token reaches every workload that shares the app env, as other app
+  secrets already do.
+
+Only the Iron Proxy pod mounts the CA private key and gets the token as
+`IRON_PROXY_TOKEN`. The Service, the sandboxes and their Sandbox Spec values
+never carry either. Create a dedicated CA for Iron Proxy. Reusing an
+organization or cluster CA would give the proxy a signing key trusted by other
+workloads and users.
+
+#### Version and compatibility
+
+The proxy works only when the app and the Runtime API images support it. The
+chart's bundled images don't support it yet:
+
+| Component | Bundled by this chart | Requirement |
+| --- | --- | --- |
+| Iron Proxy | `0.61.0` (`secretProxy.ironProxy.image.tag`, no default repository) | `0.61.0`. The env contract below was checked against the public `v0.61.0` tag. Recheck it before you change the tag. |
+| OpenHands Enterprise app | `1.106.0` (`image.tag`). It doesn't serve the Secret Proxy endpoints. | A release with the Secret Proxy sync endpoint (`/api/secret-proxy/api/v1/proxy/sync`) that reads `SECRET_PROXY_ENABLED`, `SECRET_PROXY_CONTROL_TOKEN` and `SECRET_PROXY_REQUIRED_EGRESS_GROUP`. That work (OpenHands/enterprise#1655 and OpenHands/enterprise#1679) was not released when this was written. |
+| Runtime API | `0.20.0` (`runtime-api.image.tag`). It doesn't support egress groups. | A release that accepts `egress_group` on a Sandbox Spec and `SANDBOX_EGRESS_GROUPS`, and labels the pods `sandbox.openhands.dev/egress-group`. That work (OpenHands/runtime-api#860) was not released when this was written. |
+| Cluster | n/a | A network plugin that enforces NetworkPolicy (see Sandbox Network Isolation). |
+
+No minimum release is named here because none has shipped yet. Before you
+enable the proxy, set `image.tag` and `runtime-api.image.tag` to releases whose
+notes include this support. With the bundled versions nothing fails loudly:
+
+- An older Runtime API may ignore `egress_group` and start the spec's pods
+  without the label, so the proxy's NetworkPolicy refuses them.
+- If the app doesn't serve the sync endpoint, Iron Proxy logs a warning and
+  keeps retrying. A managed proxy refuses requests until its first sync
+  succeeds, but its TCP probes still report Ready. See "Qualify before use".
+
+The chart sets these Iron Proxy 0.61.0 variables. Use `secretProxy.ironProxy.env`
+for other Iron Proxy settings, such as `IRON_LOG_LEVEL`. Setting any variable in
+this table there fails the render, except `IRON_CONTROL_PLANE_POLL_INTERVAL`.
+
+| Variable | Source |
+| --- | --- |
+| `IRON_PROXY_TOKEN` | `controlToken.existingSecret` / `controlToken.key`. Turns on managed mode. |
+| `IRON_CONTROL_PLANE_URL` | `ironProxy.controlPlaneUrl`. A base ending in `/api/secret-proxy`, because Iron Proxy adds `/api/v1/proxy/sync` itself. After a trailing slash is trimmed, it must end exactly in `/api/secret-proxy`, or the render fails. |
+| `IRON_CONTROL_PLANE_POLL_INTERVAL` | `ironProxy.pollInterval`. Omitted when empty. |
+| `IRON_PROXY_TUNNEL_LISTEN` | `:<tunnelPort>`. Explicit HTTP CONNECT. |
+| `IRON_PROXY_HTTP_LISTEN` | `:<httpPort>`. |
+| `IRON_PROXY_HTTPS_LISTEN` | `127.0.0.1:8444`, or `8445`/`8446` if a listener above uses that port. The transparent HTTPS listener is unused. Pinning it keeps it off the privileged default `:443`, so the non-root pod needs no `NET_BIND_SERVICE`. |
+| `IRON_DNS_ENABLED` | `false`. Sandboxes reach the proxy through `HTTPS_PROXY`, so the DNS server (default `:53`) is off. |
+| `IRON_PROXY_UPSTREAM_DENY_CIDRS` | Set only when `sandboxNetworkPolicy.enabled`. For each address family it holds that family's `blockedCIDRs` (`sandboxNetworkPolicy.internet` for IPv4, `sandboxNetworkPolicy.ipv6` for IPv6) when the family is enabled, or the whole family (`0.0.0.0/0` or `::/0`) when it is disabled. Iron Proxy's built-in metadata and loopback ranges are always added, because a custom list would otherwise drop them. Unset, Iron Proxy keeps its built-in list. |
+| `IRON_TLS_CA_CERT` / `IRON_TLS_CA_KEY` | `<ca.mountPath>/ca.crt` and `<ca.mountPath>/ca.key`, mounted from `ca.existingSecret`. |
+
+When `sandboxNetworkPolicy` is enabled, Iron Proxy denies requests to the
+blocked IP ranges and to address families whose internet access is disabled.
+A proxy-delivered secret can't authenticate to a host in those ranges. A request
+through Iron Proxy receives 502. Adding the hostname to `NO_PROXY` sends the
+request directly, so the app at that destination receives the placeholder
+without credential substitution.
+
+For direct access to an internal host, such as the relay, allow the destination
+in `sandboxNetworkPolicy.extraEgress` and add its hostname to the Sandbox Spec's
+`NO_PROXY`. With sandbox network policy enabled, the chart also rejects chained
+forward proxies so Iron Proxy checks the address it connects to.
+
+#### Proxy values
+
+Generate a high-entropy control token and create its Secret in the release
+namespace before enabling the proxy.
+
+```sh
+openssl rand -hex 32 | tr -d '\n' |
+  kubectl --namespace openhands create secret generic secret-proxy-control-token \
+    --from-file=control-token=/dev/stdin
+```
+
+```yaml
+secretProxy:
+  enabled: true
+  controlToken:
+    existingSecret: secret-proxy-control-token   # key: control-token
+  ironProxy:
+    image:
+      repository: registry.example.com/mirror/iron-proxy
+      tag: "0.61.0"
+    controlPlaneUrl: http://openhands-service.<release-namespace>.svc.cluster.local:3000/api/secret-proxy
+    ca:
+      existingSecret: secret-proxy-ca             # keys: tls.crt, tls.key
+  sandbox:
+    egressGroup: secret-proxy
+```
+
+#### Scope the proxy to one Sandbox Spec
+
+The chart never sets proxy or CA env globally. Don't put `HTTP(S)_PROXY`,
+`NO_PROXY` or any credential in `global.agentServerEnv`, `agentServerEnv` or
+`env.OH_AGENT_SERVER_ENV`. The warm-runtime config merges `global.agentServerEnv`
+over each Sandbox Spec's `environment`, so a global value would replace the
+spec's value.
+
+Add the proxy env to the intended Sandbox Spec only, and give that spec the
+egress group:
+
+```yaml
+runtime-api:
+  env:
+    # Groups the Runtime API accepts in a Sandbox Spec's egress_group.
+    SANDBOX_EGRESS_GROUPS: secret-proxy
+  warmRuntimes:
+    configsByName:
+      secret_proxy:
+        name: v1_secret_proxy
+        # An image whose system trust store also contains the Iron Proxy public
+        # CA certificate (see below).
+        image: registry.example.com/agent-server-secret-proxy:<tag>
+        working_dir: /workspace/project
+        command: [/usr/local/bin/openhands-agent-server, "--port", "60000"]
+        # No warm pods. Every sandbox of this spec starts fresh.
+        count: 0
+        # The Runtime API labels this spec's pods
+        # sandbox.openhands.dev/egress-group=secret-proxy. That label is what the
+        # proxy's NetworkPolicy admits.
+        egress_group: secret-proxy
+        environment:
+          HTTPS_PROXY: http://openhands-secret-proxy.<release-namespace>.svc.cluster.local:8443
+          https_proxy: http://openhands-secret-proxy.<release-namespace>.svc.cluster.local:8443
+          # Use the exact app hostname and preserve existing bypass entries.
+          NO_PROXY: localhost,127.0.0.1,<app hostname>,<existing entries>,<internal relay hostname>
+          no_proxy: localhost,127.0.0.1,<app hostname>,<existing entries>,<internal relay hostname>
+```
+
+Include the hostname of the OpenHands app itself in both bypass variables so
+the agent server sends event callbacks, LLM key refreshes, and requests to the
+app's MCP endpoint directly. If the app resolves to an internal load balancer,
+make sure that address is allowed under `sandboxNetworkPolicy.ingressController`.
+Include any other hostnames intended to use that direct rule or
+`sandboxNetworkPolicy.extraEgress` in both bypass variables.
+
+With `count: 0`, the spec keeps no warm pool. Every sandbox that uses it is a
+fresh launch built from the spec, with its egress group label and proxy env
+set, rather than a claimed prewarmed pod. It is not a fuse spec: leave
+`fuse_s3_mount` unset. Naming a spec with `egress_group` as `warmRuntimes.fuse.baseName` fails the render. Its
+sandboxes then get the normal persistent workspace volume, and no derived fuse
+pool copies its proxy settings. Specs without `egress_group` render as before
+and get no proxy env.
+
+`HTTPS_PROXY` points at the CONNECT listener. This example leaves plain-HTTP
+egress off the proxy. Route `HTTP_PROXY` through the proxy only after you check
+that the listener handles your traffic.
+
+CA trust: add only the Iron Proxy public certificate (`tls.crt`, never
+`tls.key`) to the sandbox image's system trust store, for example with
+`update-ca-certificates`, so that it is added alongside the public roots. Don't
+point `GIT_SSL_CAINFO`, `SSL_CERT_FILE` or `REQUESTS_CA_BUNDLE` at a file that
+holds only the proxy CA. Standard Git trust and public CA trust, including the
+roots that public GitLab uses, must keep working.
+
+#### Qualify before use
+
+The Iron Proxy readiness and liveness probes only check that the CONNECT
+listener accepts TCP connections. A ready pod does not prove that a managed sync
+succeeded or that its policy is current. Before you rely on the proxy:
+
+1. Check the Iron Proxy logs to confirm that managed mode is on and that a sync
+   from `<controlPlaneUrl>/api/v1/proxy/sync` succeeded.
+2. Change a policy in the app, and confirm that the proxy picks it up within
+   the poll interval.
+3. From a sandbox of the labeled spec, confirm that HTTPS traffic goes through
+   the proxy and that hosts in `NO_PROXY` bypass it. From a sandbox of another
+   spec, confirm that it can't connect to the proxy.
+4. Start a conversation with the grouped Sandbox Spec. Confirm that the app
+   receives its events over the configured hostname, including when that name
+   resolves privately.
+5. Confirm that the app's ingress rejects the sync route and that Iron Proxy
+   still syncs through the in-cluster Service.
+6. Confirm that `git` over HTTPS to public hosts and the relay still verifies
+   TLS.
+
+A live placeholder can be redeemed by any client that can reach Iron Proxy, on
+the secret's approved destinations. Keep `secretProxy.networkPolicy.enabled`
+on unless you enforce an equivalent policy that limits who can reach the proxy.
+Your cluster must enforce that policy. Kubelet probe behavior varies by network
+plugin.
+
 ## Upgrading
 
 To upgrade the chart:
@@ -714,7 +1355,7 @@ helm upgrade openhands -n openhands . -f my-values.yaml -n openhands
 
 ### Keycloak 26.3 to 26.8
 
-The bundled Keycloak moves from `bitnamilegacy/keycloak:26.3.0` to Keycloak 26.8.0. On first start, Keycloak migrates its database to the 26.8 schema, and Keycloak 26.3 cannot run against it afterwards.
+The bundled Keycloak moves from `bitnamilegacy/keycloak:26.3.0` to Keycloak 26.8.2. On first start, Keycloak migrates its database to the 26.8 schema, and Keycloak 26.3 cannot run against it afterwards.
 
 `helm upgrade` backs the database up first. A pre-upgrade hook (`keycloak.preUpgradeBackup`) reads the schema version from Keycloak's `migration_model` table and, when it differs from the version in `keycloak.image.tag`, copies `bitnami_keycloak` to `bitnami_keycloak_backup_26_3_0` on the same server while Keycloak 26.3 is still running. It runs after the other pre-upgrade hooks, so a failed check such as a Strict budget preflight stops the upgrade before the copy. If the copy fails, the upgrade stops before anything changes; the reason is in the log of the `<release>-keycloak-backup` Job. That includes a copy still running after `keycloak.preUpgradeBackup.activeDeadlineSeconds` minus 60 seconds (240 by default), for example one blocked by a lock on a Keycloak table; raise it for a large database. If the backup database already exists, the hook keeps it rather than copying again. So if an earlier attempt stopped after the backup but before Keycloak 26.8 started (for example, a manifest failed to apply or the 26.8 image could not be pulled), drop `bitnami_keycloak_backup_26_3_0` before retrying, or the backup will miss changes made since that attempt. The hook needs a database user that can `CREATE DATABASE` (the bundled `postgres` user can) and PostgreSQL 17 or older, since it runs `pg_dump` 17. If yours does not, back up the database yourself and upgrade with `keycloak.preUpgradeBackup.enabled=false` (on Replicated, untick **Back Up Keycloak Database Before Upgrade** under **Upgrade Checks**). The hook does not run under `helm template`, so ArgoCD and similar tools must back up by hand:
 
@@ -726,19 +1367,29 @@ kubectl exec -n openhands <release>-postgresql-0 -- \
 To roll back, scale the `keycloak` StatefulSet to 0, swap the databases, and upgrade with `keycloak.image` set back to `docker.io/bitnamilegacy/keycloak:26.3.0-debian-12-r0`:
 
 ```sql
-ALTER DATABASE bitnami_keycloak RENAME TO bitnami_keycloak_26_8_0;
+ALTER DATABASE bitnami_keycloak RENAME TO bitnami_keycloak_26_8_2;
 ALTER DATABASE bitnami_keycloak_backup_26_3_0 RENAME TO bitnami_keycloak;
 ```
 
 If you skip the swap, the hook stops the upgrade with a message, because Keycloak 26.3 cannot start on the 26.8 schema.
 
-The rollback does not keep changes made on 26.8, such as new Keycloak users. They stay in `bitnami_keycloak_26_8_0`.
+The rollback does not keep changes made on 26.8, such as new Keycloak users. They stay in `bitnami_keycloak_26_8_2`.
 
 On Replicated, the admin console has no rollback button, so run these steps on the cluster. For an online install, keep the image proxy path: run `helm upgrade` with `--reuse-values`, `keycloak.image.repository=proxy/openhands/docker.io/bitnamilegacy/keycloak`, and `keycloak.image.tag=26.3.0-debian-12-r0`. The admin console does not know about this `helm upgrade` and continues to show the new release. The next deploy from the admin console applies Keycloak 26.8 again. This includes a **Redeploy**, a config change, and an update. The hook backs up the restored 26.3 database again before Keycloak migrates it.
 
 To go forward to 26.8 again, find the cause in the `keycloak-0` log of the failed 26.8 start. If the cause is in your setup, fix it, and then upgrade without the 26.3 image setting. On Replicated, deploy from the admin console. If the cause is in Keycloak 26.8 or in this chart, contact OpenHands support. Do not deploy until a release with a fix is available. If automatic deployments are on, turn them off until then.
 
 With a manual dump, restore it into an empty `bitnami_keycloak` with `pg_restore` instead. Once 26.8 has run long enough that you will not roll back, drop `bitnami_keycloak_backup_26_3_0`. The hook never drops backups, and every later upgrade that changes the Keycloak version, patch releases included, adds another full copy of the database, so drop old `bitnami_keycloak_backup_*` databases before they fill the PostgreSQL volume.
+
+Patch upgrades can migrate one way too. Keycloak 26.8.2 runs a data migration on first start, so an upgrade from 26.8.0 backs up to `bitnami_keycloak_backup_26_8_0`. To roll back to 26.8.0, follow the steps above with that backup database, and upgrade with `keycloak.image.tag=26.8.0-debian-12-oh3`. Keep `keycloak.image.repository` as it is. The `helm upgrade` notes warn only about an upgrade from 26.3, not about a patch upgrade.
+
+Keycloak 26.8.2 also rejects Admin REST API tokens that lack the `kc-admin-api` client scope, and its migration adds that scope only to the built-in clients. The chart adds it to the app's admin client (`KEYCLOAK_ADMIN_CLIENT_ID`, `openhands-provisioner` on Replicated). That needs a login as the Keycloak `admin` user, with the console password (`keycloak-admin` secret, key `admin-ui-password`) or the bootstrap admin password.
+
+- When the running Keycloak is older than 26.8.2, a pre-upgrade hook checks that login while the old Keycloak still runs. If neither password works, or Keycloak does not answer for 4 minutes, it stops the upgrade before the backup and the migration. The reason is in the log of the `<release>-keycloak-admin-api-check` Job. The Job log says which password to set (on Replicated, **Keycloak Admin Password**). While the app's admin client still works on the old Keycloak, any new console password works, because the check applies it to the `admin` user before Keycloak migrates. Otherwise, set the current password of the `admin` user. To deploy a fix while Keycloak cannot answer, turn the check off with `keycloak.preUpgradeAdminCheck.enabled=false` (on Replicated, **Check Keycloak Admin Login Before Upgrade** under **Upgrade Checks**), and if the admin login then fails after the migration, add the scope to the admin client yourself.
+- An `admin` user with a one-time password or a required action cannot sign in with a password, so the check stops the upgrade. Remove them from the `admin` user in the `master` realm first.
+- A post-upgrade hook (`<release>-keycloak-admin-api-fix`) adds the scope. It waits for Keycloak 26.8.2 to start, so run `helm upgrade` with `--timeout 10m` or longer.
+- `helm template` (ArgoCD) runs neither hook, so nothing checks the admin login before the migration. The `keycloak-config` init container of the `openhands` pod waits for Keycloak 26.8.2 and adds the scope. The move to 26.8.2 restarts that pod.
+- The hook and the init container wait up to 9 minutes. If Keycloak is still older than 26.8.2 after that, they fail and the log says why. One cause is a `keycloak.image.digest` that pins an older image than `keycloak.image.tag`. The init container then restarts and waits again.
 
 ## Uninstallation
 
@@ -752,7 +1403,7 @@ Note: This will not delete any PVCs or secrets created. You'll need to delete th
 
 ### Budget policy changes
 
-The bundled LiteLLM proxy uses unmodified 1.103.6 pinned by digest and
+The bundled LiteLLM proxy uses unmodified 1.110.4 pinned by digest and
 `litellm-helm.proxy_config.general_settings.user_api_key_cache_ttl: 0`.
 Both are required for a budget change (including disabling a user's limit)
 to affect the next request using an existing key. Older proxies can keep enforcing
@@ -760,3 +1411,107 @@ a removed limit from cached authorization data, even after a successful save.
 This increases authorization database reads; production throughput has not been
 load-tested. It does not enable or disable LLM response caching. If you use an
 external LiteLLM proxy, configure and validate the same behavior there.
+
+
+## Automations chart configuration
+
+Local Automations defaults on. It requires configuration before the chart can
+render; incomplete prerequisites fail before a rollout. This is a breaking
+change: an existing install that upgrades with unchanged values fails to render
+until it either configures the inputs below or sets `automation.enabled: false`.
+Nothing is applied when the render fails. These inputs apply to the app and
+secrets charts, which are separate releases:
+
+- Set `automation.filestore.type` explicitly (`s3` or `gcs`), and configure its
+  package bucket, endpoint and credentials/identity. App conversation storage is
+  separate and is not changed by this feature.
+- Use durable `automation.database` storage. For a fresh shared PostgreSQL, set
+  `postgresql.primary.persistence.enabled: true`; `existingClaim` alone does not
+  enable persistence. For a pre-provisioned external DB, configure its connection
+  and password Secret and set `createDatabaseUser: false`.
+- Provision the existing automation service, webhook, Git-sync, KV and DB password
+  Secrets first. The companion chart defaults on and requires the corresponding
+  nonempty `config.automation_service_key`, `config.automation_webhook_secret`,
+  `config.automation_git_sync_secret`, `config.automation_kv_secret` and
+  `config.automations_db_password` values (the DB password may fall back to
+  `config.postgres_password`). Retain existing key
+  values; the chart does not generate or rotate encryption keys.
+- An enabled upgrade requires `automation.upgradeAcknowledged: true` after backup
+  and review. Pin `automation.database.createDatabaseUser` to its deployed mode.
+  Online guards reject DB/package-store repointing, adding superuser bootstrap,
+  and an in-place emptyDir-to-PVC conversion. The acknowledgment migrates nothing.
+- Set `automation.enabled: false` to retain the former default-off behavior.
+  Keep existing Secrets for a previously active service, even while disabled.
+  For an installation that never used Automations, its secrets release may also
+  explicitly set `automation.enabled: false`.
+
+Explicit app auth/forwarding overrides remain supported. For a separately
+managed service, disable the local dependency and configure `automationService.*`
+and its existing auth Secrets. See the [configured values example](examples/enterprise-automations.yaml)
+and [external-service values example](examples/external-automations.yaml).
+
+Secret/data-path lookup guards require an online render in an existing namespace
+and read access to its default ServiceAccount and exact referenced Secrets.
+Client-only/GitOps rendering cannot prove these prerequisites exist. Live
+upgrade/execution qualification remains open. Provider installation docs and
+skills will be a separate PR after platform review of this Helm change.
+
+### Custom sandbox images and rotating registry credentials
+
+For Replicated installs, enable **Use a Custom Sandbox Image** and set the
+repository and tag. **Existing Sandbox Image Pull Secret** accepts the name of a
+customer-managed `kubernetes.io/dockerconfigjson` Secret. It takes precedence over
+the static registry username/password fields. Create the Secret before deploying,
+in the namespace where sandbox pods run (`openhands` by default; the runtime-api
+`sandbox_namespace` / `K8S_NAMESPACE` setting can change it).
+
+Use a distinct name such as `sandbox-ecr-credentials`. The name
+`sandbox-image-pull-secret` is reserved for the chart-managed static credentials;
+the Admin Console and the chart both reject it. When switching from static
+credentials, create the new Secret first; the old chart-managed Secret is removed
+on the next deploy. OpenHands references the external Secret but does not create,
+update, or refresh its contents. Keep its name stable so a credential controller
+can rotate its data without another OHE deployment. Clearing the field returns to
+the static credentials and leaves the external Secret in place.
+
+New sandboxes, warm ones included, use the Secret selected when they are created.
+Running sandboxes do not need a restart. A sandbox created before the switch keeps
+pointing at the previous Secret: it restarts normally while its image is still on
+the node, but cannot pull that image again once the previous Secret is gone.
+
+On an Embedded Cluster install, run `kubectl` from `sudo ./openhands shell` on the
+node, for example:
+
+```bash
+kubectl -n openhands create secret docker-registry sandbox-ecr-credentials \
+  --docker-server=<account>.dkr.ecr.<region>.amazonaws.com \
+  --docker-username=AWS --docker-password="$(aws ecr get-login-password --region <region>)"
+```
+
+For plain Helm installs, the equivalent runtime-api value is:
+
+```yaml
+runtime-api:
+  env:
+    RUNTIME_IMAGE_PULL_SECRETS: sandbox-ecr-credentials
+```
+
+Amazon ECR authorization tokens expire after 12 hours. Configure your credential
+controller or scheduled job to obtain and update the Secret well before expiration
+(for example every 6 hours), using an IAM identity allowed to request ECR tokens
+and an RBAC identity scoped to update that Secret. Monitor failed refreshes. A
+static ECR token pasted into the Admin Console does not rotate automatically.
+Validate rotation by starting a sandbox on a node that must pull the image; a
+cached image does not establish that the registry credentials work. After a
+refresh, Kubernetes may still back off before retrying a previously failed pull.
+
+On EKS, prefer the cluster's existing ECR image-pull authentication when available:
+the worker node IAM role, or the Fargate pod execution role. A workload's IRSA role
+alone is not the default image-pull identity. On other Kubernetes installations,
+a kubelet image credential provider is another administrator-managed option.
+These node mechanisms are separate from OpenHands' static credential fields.
+
+References: [ECR authentication](https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry_auth.html),
+[ECR on EKS](https://docs.aws.amazon.com/AmazonECR/latest/userguide/ECR_on_EKS.html),
+[Kubernetes image pull secrets](https://kubernetes.io/docs/concepts/containers/images/),
+and [kubelet credential providers](https://kubernetes.io/docs/tasks/administer-cluster/kubelet-credential-provider/).

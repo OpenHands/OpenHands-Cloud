@@ -3,8 +3,12 @@ import { test, expect } from "@playwright/test";
 import { fetchWebClientConfig } from "../utils/billing";
 import { newUserEmail, runUser, superAdminApiKey } from "../utils/config";
 import { HomePage } from "../pages";
+import { Cleanup } from "../utils/cleanup";
 import {
   createOrg,
+  deleteOrg,
+  e2eOrgName,
+  inviteToOrg,
   provisionUser,
   type OrgResponse,
   type ProvisionUserResponse,
@@ -28,11 +32,14 @@ import {
  *  3. Open the user-context-menu and verify the ``org-selector`` dropdown lists
  *     exactly two options: the user's "Personal Workspace" and the newly
  *     created org.
+ *  4. Invite the New User into a second org, open the invite link in the
+ *     New User's browser, and verify the user joins that org (OHE-4213).
  *
  * The created org name is timestamped so repeated runs do not collide with the
  * server's unique-name constraint (``409 OrgNameExistsError``). The name is
  * shared across the tests via module scope; ``test.describe.serial`` keeps the
- * REST setup before the UI check within a single worker.
+ * REST setup before the UI check within a single worker. ``afterAll`` deletes
+ * the org, so the New User's org list does not grow across runs.
  *
  * The super-admin API key (``SUPER_ADMIN_API_KEY``) must be unbound so the
  * server resolves the target org per-request from the ``X-Org-Id`` header —
@@ -44,6 +51,11 @@ test.describe.serial("org management", () => {
   // runUser), so the skip happens at run time rather than at describe time.
   let org: OrgResponse;
   let provisioned: ProvisionUserResponse;
+  const cleanup = new Cleanup();
+
+  test.afterAll(async () => {
+    await cleanup.run();
+  });
 
   test("create an org and provision the new user into it", async ({
     baseURL,
@@ -52,14 +64,17 @@ test.describe.serial("org management", () => {
 
     const apiKey = superAdminApiKey();
     const email = newUserEmail();
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 
     // 1. Create the organization.
     org = await createOrg(baseURL || "", apiKey, {
-      name: `e2e test org ${timestamp}`,
+      name: e2eOrgName("test org"),
       contact_name: "Testy Tester",
       contact_email: "e2e_test@openhands.org",
     });
+    const created = org;
+    cleanup.defer(`delete org ${created.id}`, () =>
+      deleteOrg(baseURL || "", apiKey, created.id),
+    );
 
     console.log(`Created org "${org.name}" (id=${org.id})`);
     expect(org.id).toBeTruthy();
@@ -132,5 +147,48 @@ test.describe.serial("org management", () => {
     const optionTexts = await options.allTextContents();
     console.log(`org-selector options: ${JSON.stringify(optionTexts)}`);
     expect(optionTexts.map((t) => t.trim()).sort()).toEqual(expected);
+  });
+
+  test("a signed-in user who opens an invite link joins the org", async ({
+    page,
+    baseURL,
+  }, testInfo) => {
+    test.skip(runUser(testInfo) !== "new-user", "new-user role only");
+
+    const apiKey = superAdminApiKey();
+    const inviteOrg = await createOrg(baseURL || "", apiKey, {
+      name: e2eOrgName("invite org"),
+      contact_name: "Testy Tester",
+      contact_email: "e2e_test@openhands.org",
+    });
+    cleanup.defer(`delete org ${inviteOrg.id}`, () =>
+      deleteOrg(baseURL || "", apiKey, inviteOrg.id),
+    );
+
+    const inviteUrl = await inviteToOrg(
+      baseURL || "",
+      apiKey,
+      inviteOrg.id,
+      newUserEmail(),
+    );
+
+    const accepted = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname ===
+          "/api/organizations/members/invite/accept",
+      { timeout: 60_000 },
+    );
+    await page.goto(inviteUrl);
+    const acceptResponse = await accepted;
+    expect(acceptResponse.status()).toBe(200);
+    expect((await acceptResponse.json()).org_id).toBe(inviteOrg.id);
+
+    const orgsResponse = await page.request.get("/api/organizations");
+    expect(orgsResponse.ok()).toBe(true);
+    const { items } = (await orgsResponse.json()) as {
+      items: Array<{ id: string }>;
+    };
+    expect(items.map((o) => o.id)).toContain(inviteOrg.id);
   });
 });

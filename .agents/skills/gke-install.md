@@ -80,6 +80,12 @@ helm --kube-context "$CTX" -n "$NAMESPACE" upgrade --install openhands \
 exporting `APP_HOST`, `AUTH_HOST`, `RUNTIME_API_HOST`, `BASE_DOMAIN`, `NAMESPACE`
 and `LLM_MODEL`.
 
+If the cluster already uses ExternalDNS for stable records, keep its record
+ownership and exclude generated sandbox Ingresses from DNS publication. Keep the
+Ingresses for routing. Use the exclusion and verification procedure in
+the [DNS and TLS guide](https://docs.openhands.dev/enterprise/k8s-install/dns-and-tls),
+checking Cloud DNS after a fresh sandbox reaches `READY` over trusted HTTPS.
+
 ## Constraints that bite (do not "fix" these away)
 
 - **Never add a deeper wildcard DNS record.** A wildcard matches at *any* depth when

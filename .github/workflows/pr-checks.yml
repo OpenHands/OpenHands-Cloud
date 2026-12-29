@@ -8,7 +8,11 @@ on:
       - 'replicated/config.yaml'
       - 'replicated/openhands.yaml'
       - 'scripts/test_keycloak_realm_template.py'
+      - 'scripts/test_laminar_nginx_proxy_host.py'
       - 'scripts/test_openhands_secrets_template.py'
+      - 'scripts/test_sandbox_image_pull_secret.py'
+      - 'scripts/test_replicated_llm_provider_routes.py'
+      - 'replicated/secrets.yaml'
       - 'scripts/test_replicated_resolver_label.py'
 
 jobs:
@@ -34,10 +38,12 @@ jobs:
           helm repo add bitnami https://charts.bitnami.com/bitnami
           helm dependency build charts/openhands
       - name: Install test dependencies
-        run: python3 -m pip install pytest
+        run: python3 -m pip install pytest pyyaml
       - name: Test chart template invariants
         run: >-
           python3 -m pytest
           scripts/test_keycloak_realm_template.py
+          scripts/test_laminar_nginx_proxy_host.py
           scripts/test_openhands_secrets_template.py
+          scripts/test_sandbox_image_pull_secret.py
           scripts/test_replicated_resolver_label.py

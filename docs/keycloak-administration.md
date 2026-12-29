@@ -62,3 +62,13 @@ The integration tests start disposable local containers and cover fresh installs
 existing admin identity preservation, password rotation, special characters,
 password-history idempotency, blank settings, interrupted setup, and conflicting
 clients. Without `KEYCLOAK_TEST_IMAGE`, Docker tests are skipped.
+
+## Application client permissions
+
+OpenHands uses its confidential application client to retrieve linked provider credentials on a user's behalf. Laminar uses a separate confidential client named `laminar` for browser sign-in. Its callback is registered for the configured Laminar frontend host, and its token scopes are `basic`, `email`, and `profile`.
+
+When enabling Laminar in a deployment where the chart manages Keycloak clients, provision a Kubernetes Secret named `laminar-oidc` in the OpenHands namespace. Give its `client-secret` key an independently generated random value. The Replicated installer supplies this secret. The standalone secrets chart accepts `config.laminar_oidc_client_secret`. Configure the Laminar frontend with client ID `laminar` and that secret. Restart the frontend and the OpenHands provisioning pod after rotating the credential.
+
+Bundled realms and externally provisioned realms reconcile these permissions during OpenHands startup. For an existing external realm where OpenHands should manage only these client permissions, set `keycloak.reconcileClientPermissions: true`. The upgrade removes the managed Laminar callbacks from the OpenHands client, drops the broker-read and impersonation grants from the realm default role, and gives the OpenHands application client its own provider-token mapper. Existing direct user grants can still apply to other clients. Review direct user and group grants and restrict any other full-scope clients in the realm.
+
+When migrating a deployment that used one client secret for both services, rotate the old shared secret both in Keycloak and in the Kubernetes Secret used by its remaining consumers. The optional Plugin Directory also uses the OpenHands application client when enabled. Revoke previously issued sessions or grants as required by the incident response, including any exposed upstream credentials. Users with a cached Laminar login may need to sign in again.

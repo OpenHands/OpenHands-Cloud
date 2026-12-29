@@ -39,6 +39,8 @@ apply_secret keycloak-realm \
   --from-literal=client-secret="$(rand)" \
   --from-literal=smtp-password=local-kind-unused
 
+apply_secret laminar-oidc --from-literal=client-secret="$(rand)"
+
 apply_secret keycloak-admin --from-literal=admin-password="$(rand)"
 
 pg_pass="$(rand)"

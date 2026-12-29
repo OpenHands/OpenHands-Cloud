@@ -1,0 +1,163 @@
+suite: pod identity namespaced ReplicaSet RBAC
+templates:
+  - templates/pod-identity-rbac.yaml
+  - templates/clusterrole.yaml
+release:
+  name: oh
+  namespace: openhands
+set:
+  runtimeInSameCluster: true
+  podIdentity.enabled: true
+  serviceAccount.createRBAC: false
+  serviceAccount.name: runtime-api-existing
+  sandbox_namespace: sandboxes
+tests:
+  - it: renders nothing unless explicitly opted in
+    template: templates/pod-identity-rbac.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders a get-only Role in the sandbox namespace when opted in
+    template: templates/pod-identity-rbac.yaml
+    set:
+      podIdentity.createNamespacedReplicaSetRBAC: true
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: Role
+        documentIndex: 0
+      - equal:
+          path: metadata.namespace
+          value: sandboxes
+        documentIndex: 0
+      - equal:
+          path: rules
+          value:
+            - apiGroups: ["apps"]
+              resources: ["replicasets"]
+              verbs: ["get"]
+        documentIndex: 0
+
+  - it: binds the Role to the existing service account in the release namespace
+    template: templates/pod-identity-rbac.yaml
+    set:
+      podIdentity.createNamespacedReplicaSetRBAC: true
+    asserts:
+      - isKind:
+          of: RoleBinding
+        documentIndex: 1
+      - equal:
+          path: metadata.namespace
+          value: sandboxes
+        documentIndex: 1
+      - equal:
+          path: roleRef.kind
+          value: Role
+        documentIndex: 1
+      - matchRegex:
+          path: roleRef.name
+          pattern: -pod-identity$
+        documentIndex: 1
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: runtime-api-existing
+              namespace: openhands
+        documentIndex: 1
+
+  - it: explicit env.K8S_NAMESPACE wins over sandbox_namespace
+    template: templates/pod-identity-rbac.yaml
+    set:
+      podIdentity.createNamespacedReplicaSetRBAC: true
+      env.K8S_NAMESPACE: custom-sandboxes
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: custom-sandboxes
+        documentIndex: 0
+      - equal:
+          path: metadata.namespace
+          value: custom-sandboxes
+        documentIndex: 1
+
+  - it: falls back to the release namespace without sandbox_namespace
+    template: templates/pod-identity-rbac.yaml
+    set:
+      podIdentity.createNamespacedReplicaSetRBAC: true
+      sandbox_namespace: ""
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: openhands
+        documentIndex: 0
+
+  - it: does nothing when chart-managed RBAC is on (the ClusterRole covers it)
+    template: templates/pod-identity-rbac.yaml
+    set:
+      podIdentity.createNamespacedReplicaSetRBAC: true
+      serviceAccount.createRBAC: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: does nothing when pod identity is off
+    template: templates/pod-identity-rbac.yaml
+    set:
+      podIdentity.createNamespacedReplicaSetRBAC: true
+      podIdentity.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: does nothing when the runtime is not in the same cluster
+    template: templates/pod-identity-rbac.yaml
+    set:
+      podIdentity.createNamespacedReplicaSetRBAC: true
+      runtimeInSameCluster: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # If the suite renders _env.yaml consumers, a map-valued K8S_NAMESPACE may
+  # fail there first; in that case drop this case or relax the pattern.
+  - it: rejects an indeterminate namespace only when opted in
+    template: templates/pod-identity-rbac.yaml
+    set:
+      podIdentity.createNamespacedReplicaSetRBAC: true
+      env.K8S_NAMESPACE:
+        valueFrom:
+          fieldRef:
+            fieldPath: metadata.namespace
+    asserts:
+      - failedTemplate:
+          errorPattern: needs a sandbox namespace known at render time
+
+  - it: requires the existing service account name when opted in
+    template: templates/pod-identity-rbac.yaml
+    set:
+      podIdentity.createNamespacedReplicaSetRBAC: true
+      serviceAccount.name: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: requires serviceAccount\.name
+
+  - it: chart-managed ClusterRole grants get only on replicasets
+    template: templates/clusterrole.yaml
+    set:
+      serviceAccount.createRBAC: true
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["apps"]
+            resources: ["replicasets"]
+            verbs: ["get"]
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["apps"]
+            resources: ["replicasets"]
+            verbs: ["get", "list", "watch"]
