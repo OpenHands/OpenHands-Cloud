@@ -86,13 +86,9 @@ litellm-helm:
     # because it is the most extensively tested scenario.
     #
     # model_list:
-    # - model_name: "prod/claude-3-5-sonnet-20241022"
+    # - model_name: "claude-sonnet-5-5"
     #   litellm_params:
-    #     model: "anthropic/claude-3-5-sonnet-20241022"
-    #     api_key: os.environ/ANTHROPIC_API_KEY
-    # - model_name: "prod/claude-3-7-sonnet-20250219"
-    #   litellm_params:
-    #     model: "anthropic/claude-3-7-sonnet-20250219"
+    #     model: "anthropic/claude-sonnet-5-5"
     #     api_key: os.environ/ANTHROPIC_API_KEY
     #
     # Enable only when you trust callers and need custom x-* request headers
