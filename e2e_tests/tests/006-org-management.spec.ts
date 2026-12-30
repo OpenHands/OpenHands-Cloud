@@ -1,13 +1,20 @@
 import { test, expect } from "@playwright/test";
 
 import { fetchWebClientConfig } from "../utils/billing";
-import { newUserEmail, runUser, superAdminApiKey } from "../utils/config";
+import {
+  e2eRunId,
+  newUserEmail,
+  runUser,
+  superAdminApiKey,
+} from "../utils/config";
 import { HomePage } from "../pages";
 import { Cleanup } from "../utils/cleanup";
 import {
   createOrg,
   deleteOrg,
+  deleteOrphanedAccounts,
   e2eOrgName,
+  e2eTimestamp,
   inviteToOrg,
   provisionUser,
   type OrgResponse,
@@ -34,6 +41,9 @@ import {
  *     created org.
  *  4. Invite the New User into a second org, open the invite link in the
  *     New User's browser, and verify the user joins that org (OHE-4213).
+ *  5. Mint a sign-up link for a fresh e2e-only email, set a password with it,
+ *     and verify the same link is refused when opened or submitted again
+ *     (OHE-4464). Runs only where the integrated password IDP is enabled.
  *
  * The created org name is timestamped so repeated runs do not collide with the
  * server's unique-name constraint (``409 OrgNameExistsError``). The name is
@@ -190,5 +200,71 @@ test.describe.serial("org management", () => {
       items: Array<{ id: string }>;
     };
     expect(items.map((o) => o.id)).toContain(inviteOrg.id);
+  });
+
+  test("a sign-up link that already set a password is refused when used again", async ({
+    baseURL,
+    playwright,
+  }, testInfo) => {
+    test.skip(runUser(testInfo) !== "new-user", "new-user role only");
+
+    // Without a session: the first use signs in as the account it creates.
+    const api = await playwright.request.newContext({
+      baseURL,
+      ignoreHTTPSErrors: true,
+    });
+    cleanup.defer("dispose sign-up link request context", () => api.dispose());
+
+    const status = await api.get("/api/idp/status");
+    expect(status.ok(), await status.text()).toBe(true);
+    test.skip(
+      (await status.json()).enabled !== true,
+      "the integrated password IDP is disabled (GET /api/idp/status)",
+    );
+
+    const apiKey = superAdminApiKey();
+    const email = `signup-link-${e2eRunId()}-${e2eTimestamp().toLowerCase()}@e2e.example.com`;
+    const minted = await api.post("/api/idp/signup-links", {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      data: { email, role: "member" },
+    });
+    expect(minted.status(), await minted.text()).toBe(201);
+    cleanup.defer(`delete accounts for ${email}`, () =>
+      deleteOrphanedAccounts(
+        baseURL || "",
+        apiKey,
+        email,
+        "",
+        "006 sign-up link",
+      ),
+    );
+    const link = new URL((await minted.json()).url as string);
+    const token = link.searchParams.get("token") ?? "";
+    expect(token).toBeTruthy();
+
+    const firstForm = await api.get(link.pathname + link.search);
+    expect(firstForm.status()).toBe(200);
+
+    const password = `e2e-${e2eRunId()}-first-password`;
+    const firstUse = await api.post(link.pathname, {
+      form: { token, password, confirm_password: password },
+      maxRedirects: 0,
+    });
+    expect(firstUse.status()).toBe(302);
+    expect(firstUse.headers().location).not.toContain("error=");
+
+    const secondForm = await api.get(link.pathname + link.search);
+    expect(secondForm.status()).toBe(400);
+    expect((await secondForm.json()).detail).toContain("already been used");
+
+    const replayed = `e2e-${e2eRunId()}-second-password`;
+    const secondUse = await api.post(link.pathname, {
+      form: { token, password: replayed, confirm_password: replayed },
+      maxRedirects: 0,
+    });
+    expect(secondUse.status()).toBe(302);
+    expect(
+      new URL(secondUse.headers().location).searchParams.get("error"),
+    ).toBe("link_used");
   });
 });
