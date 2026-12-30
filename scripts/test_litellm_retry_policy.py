@@ -130,6 +130,8 @@ def test_helm_default_disables_proxy_rate_limit_retries() -> None:
     assert config["router_settings"] == RETRY_POLICY
     assert config["litellm_settings"] == chart_litellm_settings()
     assert config["litellm_settings"]["num_retries"] == 3
+    assert config["litellm_settings"]["set_verbose"] is False
+    assert config["litellm_settings"]["json_logs"] is False
 
 
 def test_helm_users_can_override_rate_limit_retries() -> None:
@@ -145,12 +147,18 @@ def test_helm_users_can_override_rate_limit_retries() -> None:
 def test_replicated_providers_keep_rate_limit_retry_policy(provider: str) -> None:
     proxy = replicated_proxy_values(PROVIDERS[provider][0])
     assert "router_settings" not in proxy
-    assert "litellm_settings" not in proxy
+    # The base block only contributes the admin-console logging toggles; it
+    # must never override the chart's retry/timeout settings, which stay
+    # chart-managed so the retry-policy contract below holds after the merge.
+    assert set(proxy.get("litellm_settings", {})) <= {"set_verbose", "json_logs"}
+    assert proxy["litellm_settings"]["set_verbose"] is False
+    assert proxy["litellm_settings"]["json_logs"] is False
 
     config = render_proxy_config(values={"litellm-helm": {"proxy_config": proxy}})
 
     assert config["router_settings"] == RETRY_POLICY
-    assert config["litellm_settings"] == chart_litellm_settings()
+    expected = chart_litellm_settings()
+    assert config["litellm_settings"] == expected
     assert config["model_list"] == render_routes(provider)[1]
 
 
@@ -171,3 +179,26 @@ def test_replicated_azure_providers_together_keep_retry_policy() -> None:
         "azure_ai-gpt-5.4",
     ]
     assert config["general_settings"]["store_model_in_db"] is True
+
+
+def test_replicated_verbose_logging_toggle_flows_through() -> None:
+    proxy = replicated_proxy_values({**PROVIDERS["anthropic"][0], "litellm_verbose_logging": "1"})
+    assert proxy["litellm_settings"]["set_verbose"] is True
+    assert proxy["litellm_settings"]["json_logs"] is False
+
+    config = render_proxy_config(values={"litellm-helm": {"proxy_config": proxy}})
+    assert config["litellm_settings"]["set_verbose"] is True
+    assert config["litellm_settings"]["json_logs"] is False
+    # Chart-managed retry settings are untouched by the toggle.
+    assert config["litellm_settings"]["num_retries"] == 3
+    assert config["router_settings"] == RETRY_POLICY
+
+
+def test_replicated_json_logs_toggle_flows_through() -> None:
+    proxy = replicated_proxy_values({**PROVIDERS["anthropic"][0], "litellm_json_logs": "1"})
+    assert proxy["litellm_settings"]["json_logs"] is True
+    assert proxy["litellm_settings"]["set_verbose"] is False
+
+    config = render_proxy_config(values={"litellm-helm": {"proxy_config": proxy}})
+    assert config["litellm_settings"]["json_logs"] is True
+    assert config["litellm_settings"]["set_verbose"] is False

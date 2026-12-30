@@ -202,6 +202,8 @@ spec:
           # Troubleshooting
           troubleshooting:
             log_level: repl{{ ConfigOption "log_level" | mustToJson }}
+            litellm_verbose_logging: repl{{ ConfigOption "litellm_verbose_logging" | mustToJson }}
+            litellm_json_logs: repl{{ ConfigOption "litellm_json_logs" | mustToJson }}
           # Upgrade Checks
           upgrade_checks:
             keycloak_pre_upgrade_backup: repl{{ ConfigOption "keycloak_pre_upgrade_backup" | mustToJson }}
