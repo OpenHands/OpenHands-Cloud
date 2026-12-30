@@ -16,6 +16,7 @@ metadata:
     {{- include "runtime-api.labels" . | nindent 4 }}
 spec:
   schedule: {{ .Values.cpuWatcher.schedule | quote }}
+  suspend: false
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: {{ .Values.jobSettings.successfulJobsHistoryLimit }}
   failedJobsHistoryLimit: {{ .Values.jobSettings.failedJobsHistoryLimit }}

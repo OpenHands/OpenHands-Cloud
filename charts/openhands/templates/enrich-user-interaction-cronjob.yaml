@@ -10,6 +10,7 @@ metadata:
     app: {{ .Release.Name | trunc 27 }}-enrich-user-interaction
 spec:
   schedule: {{ .Values.enrichUserInteractionData.schedule | quote }}
+  suspend: false
   concurrencyPolicy: {{ .Values.enrichUserInteractionData.concurrencyPolicy }}
   failedJobsHistoryLimit: {{ .Values.enrichUserInteractionData.failedJobsHistoryLimit }}
   successfulJobsHistoryLimit: {{ .Values.enrichUserInteractionData.successfulJobsHistoryLimit }}

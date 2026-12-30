@@ -9,6 +9,7 @@ metadata:
     app: {{ .Release.Name }}-resend-sync
 spec:
   schedule: {{ .Values.resendSync.schedule | quote }}
+  suspend: false
   concurrencyPolicy: {{ .Values.resendSync.concurrencyPolicy }}
   failedJobsHistoryLimit: {{ .Values.resendSync.failedJobsHistoryLimit }}
   successfulJobsHistoryLimit: {{ .Values.resendSync.successfulJobsHistoryLimit }}
