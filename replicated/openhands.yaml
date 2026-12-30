@@ -167,6 +167,10 @@ spec:
       # meant to recover admin access even when other auth config is broken.
       # Empty by default: unset, this is a no-op.
       SUPER_ADMIN_EMAILS: 'repl{{ ConfigOption "super_admin_emails" }}'
+      # Jira DC email-match linking: alias=primary email domain pairs
+      # (server/auth/constants.py:JIRA_DC_EMAIL_DOMAIN_ALIASES). Empty by
+      # default: unset, Jira and OpenHands addresses must match exactly.
+      JIRA_DC_EMAIL_DOMAIN_ALIASES: 'repl{{ ConfigOption "jira_data_center_email_domain_aliases" }}'
 
     # FORWARDED_ALLOW_IPS above covers the pod network, which sandboxes share
     # with Traefik. A sandbox that connected to the app directly could set the
