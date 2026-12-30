@@ -63,6 +63,19 @@ test.describe("logout @logout", () => {
       path: "test-results/screenshots/logout-login-screen.png",
     });
 
-    console.log("Logout test passed: session cleared and login screen shown");
+    // Opening the app again must not restore the session (OHE-4324): the
+    // identity provider may still hold its own session after logout.
+    await page.goto("/");
+    await page.waitForURL(/\/login/, { timeout: 30_000 });
+    await expect(githubLoginOption(page)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("home-screen")).toBeHidden();
+    const me = await page.request.get("/api/v1/users/me");
+    expect(me.status(), "GET /api/v1/users/me after reopening the app").toBe(
+      401,
+    );
+
+    console.log(
+      "Logout test passed: session cleared, login screen shown, and reopening the app stays signed out",
+    );
   });
 });
