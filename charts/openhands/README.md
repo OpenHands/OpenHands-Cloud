@@ -100,6 +100,47 @@ runtime-api pod keeps serving until the configuration is fixed.
 The runtime-api image must support `RUNTIME_POD_LABELS` and
 `RUNTIME_POD_ANNOTATIONS`; older images ignore them.
 
+### Sandbox pod DNS
+
+Sandbox pods use the cluster's DNS (`ClusterFirst`) by default. The cluster
+resolver forwards any public name upstream, so a sandbox egress policy can't
+stop DNS-based exfiltration on its own. To point sandboxes at your own
+resolver instead, set `runtime-api.sandboxDns`, which takes the PodSpec
+`dnsPolicy` and `dnsConfig` fields:
+
+```yaml
+runtime-api:
+  sandboxDns:
+    policy: None
+    config:
+      nameservers: [10.0.0.53]
+      searches:
+        - openhands.svc.cluster.local
+        - svc.cluster.local
+        - cluster.local
+      options:
+        - name: ndots
+          value: "5"
+```
+
+With `policy: None`, sandboxes resolve only through `nameservers` (at least one
+and at most three). Short in-cluster names resolve only if your resolver serves
+the cluster domain and `searches` lists it. `config` without `policy` adds
+search domains or options on top of cluster DNS.
+
+- The settings apply to new sandbox pods. Warm pods created under other DNS
+  settings are replaced on the next pool reconcile. Paused sandboxes pick the
+  settings up when they resume. Running sandboxes keep their DNS until they are
+  paused and resumed.
+- A value Kubernetes would reject stops runtime-api and its jobs at startup,
+  with the reason in the log. The previous runtime-api pod keeps serving until
+  the configuration is fixed.
+- `runtime-api.env.RUNTIME_DNS_NAMESERVERS` is an older shorthand for
+  `policy: None` with only nameservers. Don't set both.
+- The runtime-api image must support `RUNTIME_POD_DNS_POLICY` and
+  `RUNTIME_POD_DNS_CONFIG`. Older images ignore them, so sandboxes stay on
+  cluster DNS.
+
 ### License
 
 An upcoming release will enforce the OpenHands Enterprise license through

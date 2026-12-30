@@ -43,6 +43,12 @@ sandbox_namespace: ""
 sandboxPodLabels: {}
 sandboxPodAnnotations: {}
 
+# Sandbox pod dnsPolicy/dnsConfig (RUNTIME_POD_DNS_POLICY/_CONFIG). Empty keeps
+# the cluster default. config takes the PodDNSConfig fields nameservers, searches, options.
+sandboxDns:
+  policy: ""
+  config: {}
+
 # Mount a trust-manager / user-supplied CA bundle into the runtime-api pod and
 # point the Python TLS stack (httpx + requests) at it. Required when the
 # runtime ingress serves a cert signed by a CA that isn't in the OS trust
