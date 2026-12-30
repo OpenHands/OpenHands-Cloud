@@ -3,13 +3,20 @@ import { createServer, type Server, type ServerResponse } from "http";
 import type { AddressInfo } from "net";
 
 import { Cleanup } from "../utils/cleanup";
-import { e2eRunId } from "../utils/config";
+import {
+  E2E_EMAIL_PATTERN,
+  MEMBER_FIXTURE_EMAIL,
+  e2eRunId,
+} from "../utils/config";
 import {
   deleteOrphanedAccounts,
   e2eOrgName,
   e2eTimestamp,
+  e2eUserEmail,
   parseE2eOrgName,
+  parseE2eUserEmail,
   sweepE2eOrgs,
+  sweepE2eUsers,
 } from "../utils/org-management";
 
 test("cleanup runs newest-first and keeps going past a failure", async () => {
@@ -65,6 +72,42 @@ for (const name of [
 ]) {
   test(`"${name}" is not an e2e org name`, () => {
     expect(parseE2eOrgName(name)).toBeNull();
+  });
+}
+
+test("an e2e user email carries its creation time and run", () => {
+  const now = new Date("2026-11-04T20:03:58.435Z");
+  const email = e2eUserEmail("sa", e2eTimestamp(now), "a1b2c3d4");
+
+  expect(email).toBe(
+    "e2e-sa-2026-11-04t20-03-58-435z-run-a1b2c3d4@e2e.example.com",
+  );
+  expect(E2E_EMAIL_PATTERN.test(email)).toBe(true);
+  expect(parseE2eUserEmail(email)).toEqual({
+    createdAt: now,
+    runId: "a1b2c3d4",
+  });
+});
+
+test("user emails default to this run's ID", () => {
+  expect(parseE2eUserEmail(e2eUserEmail("sa"))?.runId).toBe(e2eRunId());
+});
+
+test("the member fixture email is under the e2e-only namespace", () => {
+  expect(E2E_EMAIL_PATTERN.test(MEMBER_FIXTURE_EMAIL)).toBe(true);
+});
+
+for (const email of [
+  MEMBER_FIXTURE_EMAIL,
+  "e2e-new-user@e2e.example.com",
+  "managed-key-e2e+1793822400000@openhands.dev",
+  "sa-e2e+1793822400000@example.com",
+  "e2e-sa-2026-11-04t20-03-58-435z-run-a1b2c3d4@example.com",
+  "e2e-sa-2026-11-04t20-03-58-435z@e2e.example.com",
+  "e2e-sa-2026-13-04t20-03-58-435z-run-a1b2c3d4@e2e.example.com",
+]) {
+  test(`"${email}" is not an e2e user email`, () => {
+    expect(parseE2eUserEmail(email)).toBeNull();
   });
 }
 
@@ -154,6 +197,109 @@ test.describe("sweepE2eOrgs against a stand-in admin API", () => {
   test("an unreachable API is logged, not thrown", async () => {
     await expect(
       sweepE2eOrgs("http://127.0.0.1:9/", "key", () => true, "test"),
+    ).resolves.toBeUndefined();
+  });
+});
+
+test.describe("sweepE2eUsers against a stand-in admin API", () => {
+  const address = (timestamp: string, runId: string) =>
+    `e2e-sa-${timestamp}-run-${runId}@e2e.example.com`;
+  const users = [
+    { user_id: "this-run", email: address("2026-11-04t20-00-00-000z", "abc") },
+    { user_id: "other-run", email: address("2026-11-04t20-00-00-000z", "xyz") },
+    { user_id: "stale", email: address("2026-11-01t00-00-00-000z", "xyz") },
+    { user_id: "refused", email: address("2026-11-01t00-00-00-001z", "xyz") },
+    { user_id: "gone", email: address("2026-11-01t00-00-00-002z", "xyz") },
+    { user_id: null, email: address("2026-11-01t00-00-00-003z", "xyz") },
+    { user_id: "new-user", email: "e2e-new-user@e2e.example.com" },
+    { user_id: "member", email: MEMBER_FIXTURE_EMAIL },
+  ];
+  let server: Server;
+  let baseUrl = "";
+  let requested: string[] = [];
+  let deleted: string[] = [];
+  let auth: Array<string | undefined> = [];
+  let listQueries: string[] = [];
+
+  test.beforeAll(async () => {
+    server = createServer((req, res) => {
+      auth.push(req.headers.authorization);
+      const url = new URL(req.url ?? "", "http://stand-in");
+      const id = /^\/api\/admin\/users\/(.+)$/.exec(url.pathname)?.[1];
+      if (
+        req.method === "GET" &&
+        url.pathname === "/api/admin/directory/users"
+      ) {
+        listQueries.push(url.search);
+        servePage(res, url, users);
+      } else if (req.method === "DELETE" && id) {
+        requested.push(id);
+        if (id === "refused") {
+          res.writeHead(409).end("last owner");
+        } else if (id === "gone") {
+          res.writeHead(404).end();
+        } else {
+          deleted.push(id);
+          res.writeHead(204).end();
+        }
+      } else {
+        res.writeHead(404).end();
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  });
+
+  test.afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  test.beforeEach(() => {
+    requested = [];
+    deleted = [];
+    auth = [];
+    listQueries = [];
+  });
+
+  test("deletes only the selected e2e users and survives a refused delete", async () => {
+    const cutoff = new Date("2026-11-04T00:00:00.000Z").getTime();
+    await sweepE2eUsers(
+      baseUrl,
+      "key",
+      (user) => user.runId !== "abc" && user.createdAt.getTime() < cutoff,
+      "test",
+    );
+
+    // The row without an id is a pending invitation and is never requested.
+    expect(requested).toEqual(["stale", "refused", "gone"]);
+    expect(deleted).toEqual(["stale"]);
+    expect(new Set(auth)).toEqual(new Set(["Bearer key"]));
+    expect(listQueries).toEqual(
+      [0, 2, 4, 6].map(
+        (offset) => `?q=e2e.example.com&page_id=${offset}&limit=100`,
+      ),
+    );
+  });
+
+  test("a run's teardown deletes only that run's users", async () => {
+    await sweepE2eUsers(baseUrl, "key", (user) => user.runId === "abc", "test");
+    expect(requested).toEqual(["this-run"]);
+  });
+
+  test("never deletes the New User or the member fixture", async () => {
+    await sweepE2eUsers(baseUrl, "key", () => true, "test");
+    expect(requested).toEqual([
+      "this-run",
+      "other-run",
+      "stale",
+      "refused",
+      "gone",
+    ]);
+  });
+
+  test("an unreachable API is logged, not thrown", async () => {
+    await expect(
+      sweepE2eUsers("http://127.0.0.1:9/", "key", () => true, "test"),
     ).resolves.toBeUndefined();
   });
 });
