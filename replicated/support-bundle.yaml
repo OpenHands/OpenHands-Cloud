@@ -234,9 +234,7 @@ spec:
             canvas_apps_allowed_sources: repl{{ ConfigOption "canvas_apps_allowed_sources" | mustToJson }}
           # Agent Features
           agent_features:
-            agent_profiles_enabled: repl{{ ConfigOption "agent_profiles_enabled" | mustToJson }}
             model_routing_enabled: repl{{ ConfigOption "model_routing_enabled" | mustToJson }}
-            org_mcp_servers_enabled: repl{{ ConfigOption "org_mcp_servers_enabled" | mustToJson }}
           # Advanced Options
           advanced_options:
             openhands_resolver_label: repl{{ ConfigOption "openhands_resolver_label" | mustToJson }}
