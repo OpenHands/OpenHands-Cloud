@@ -33,8 +33,11 @@ from GHCR without a pinned version only ever get stable releases.
    candidate since the last stable release. Edit them in the PR if needed.
 3. Merge the PR. That tags `openhands/0.94.0` on the same commit as the release
    candidate, creates the GitHub Release, publishes chart `0.94.0` to GHCR, and
-   publishes the Replicated release to the stable channel. It also goes to Beta,
-   unless Beta already has a newer release candidate.
+   promotes the Replicated release that Beta ran E2E against to the stable
+   channel, labelled `0.94.0`. The Replicated release is not rebuilt, so what
+   customers get is what Beta tested. Its chart and manifests still carry the rc
+   version. A stable tag on a commit that was never released to Beta fails here
+   instead of building something untested.
 
 After the merge, the next release PR on that line cuts the first release
 candidate of the next version, for example `0.95.0-rc.1`.

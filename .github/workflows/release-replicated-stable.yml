@@ -1,13 +1,19 @@
 name: Release Replicated to Stable
 
-# When an openhands release candidate is promoted, build the Replicated app from
-# the stable tag and publish it to the stable channel, and to Beta when that
-# doesn't take Beta backwards.
+# When an openhands release candidate is promoted, put the Replicated release
+# that Beta already ran against into the stable channel.
 #
 # The stable tag openhands/X.Y.Z sits on the same commit as the rc it promotes
-# (see docs/releases.md), so this builds exactly what Beta tested. The only
-# difference is the version: Chart.yaml at that commit still says the rc
-# version, so it is stamped with X.Y.Z before the build.
+# (see docs/releases.md). That commit was built once, when the rc was released
+# to Beta, and E2E ran against that build. This workflow does not build again:
+# `helm package -u` re-resolves floating dependency ranges, so a rebuild days
+# later could ship a different subchart than the one that was tested. It
+# promotes the tested release sequence and gives it the stable version label.
+# The release's manifests and chart keep the rc version they were built with.
+#
+# The Beta workflow tags the rc commit Replicated/Beta/<sequence>. A stable tag
+# whose commit has no such tag was never released to Beta, so it cannot be
+# promoted here.
 #
 # The patterns match openhands/0.94.0 but not openhands/0.94.0-rc.3 (excluded by
 # the "!" pattern), nor openhands-secrets/0.1.25.
@@ -57,7 +63,7 @@ jobs:
             echo "tag=${TAG}"
             echo "version=${BASH_REMATCH[1]}"
           } >> "$GITHUB_OUTPUT"
-          echo "Publishing Replicated stable release for ${TAG}"
+          echo "Promoting the Replicated release for ${TAG}"
 
       - name: Checkout (at the release tag)
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -65,15 +71,13 @@ jobs:
           ref: ${{ steps.tag.outputs.tag }}
           fetch-depth: 0
 
-      - name: Set up Helm
-        uses: azure/setup-helm@5119fcb9089d432beecbf79bb2c7915207344b78 # v3
-        with:
-          version: 'v3.18.4'
-
       - name: Install Replicated CLI
-        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          curl -s https://api.github.com/repos/replicatedhq/replicated/releases/latest \
+          set -o pipefail
+          curl -s -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            https://api.github.com/repos/replicatedhq/replicated/releases/latest \
             | grep "browser_download_url.*linux_amd64.tar.gz" \
             | cut -d : -f 2,3 \
             | tr -d \" \
@@ -82,65 +86,39 @@ jobs:
           tar -xzf replicated_*_linux_amd64.tar.gz -C /tmp/replicated-cli replicated
           sudo mv /tmp/replicated-cli/replicated /usr/local/bin/
 
-      - name: Stamp the stable version
-        env:
-          VERSION: ${{ steps.tag.outputs.version }}
-        run: |
-          # The Makefile reads the release version and every manifest's
-          # chartVersion from Chart.yaml.
-          yq -i ".version = \"${VERSION}\"" charts/openhands/Chart.yaml
-          echo "charts/openhands/Chart.yaml version: $(yq .version charts/openhands/Chart.yaml)"
-
-      - name: Build and publish to the stable channel
-        id: release
-        shell: bash
-        env:
-          REPLICATED_APP: ${{ secrets.REPLICATED_APP }}
-          REPLICATED_API_TOKEN: ${{ secrets.REPLICATED_API_TOKEN }}
-          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
-        run: |
-          # shell: bash adds -o pipefail, so a failing `make` fails the step even
-          # though its output is piped to tee. A tag checkout has no branch, so
-          # the channel is set explicitly.
-          make release CHANNEL="$STABLE_CHANNEL" 2>&1 | tee release.log
-          SEQUENCE=$(grep -oE 'SEQUENCE:[[:space:]]*[0-9]+' release.log | grep -oE '[0-9]+' | tail -1)
-          if [ -z "$SEQUENCE" ]; then
-            echo "::error::Could not parse a release SEQUENCE from the Replicated CLI output"
-            exit 1
-          fi
-          URL="https://vendor.replicated.com/apps/openhands/releases/${SEQUENCE}/overview"
-          echo "sequence=${SEQUENCE}" >> "$GITHUB_OUTPUT"
-          echo "url=${URL}" >> "$GITHUB_OUTPUT"
-          echo "::notice title=Replicated ${STABLE_CHANNEL} release ${SEQUENCE}::${URL}"
-
-      - name: Promote to Beta
+      - name: Find the Replicated release Beta tested
         id: beta
         shell: bash
+        run: |
+          # An rc commit carries one Replicated/Beta/<sequence> tag per Beta
+          # release. Re-running the Beta workflow adds another, so take the
+          # newest: it is the one Beta runs.
+          mapfile -t SEQUENCES < <(git tag --points-at HEAD --list 'Replicated/Beta/*' \
+            | sed 's#^Replicated/Beta/##' | sort -n)
+          if [ "${#SEQUENCES[@]}" -eq 0 ]; then
+            echo "::error::No Replicated/Beta/<sequence> tag on this commit. Its release candidate was never released to Beta, so there is no tested release to promote."
+            exit 1
+          fi
+          SEQUENCE="${SEQUENCES[-1]}"
+          echo "Beta release sequences on this commit: ${SEQUENCES[*]}; promoting ${SEQUENCE}"
+          echo "sequence=${SEQUENCE}" >> "$GITHUB_OUTPUT"
+          echo "url=https://vendor.replicated.com/apps/openhands/releases/${SEQUENCE}/overview" >> "$GITHUB_OUTPUT"
+
+      - name: Promote it to the stable channel
+        shell: bash
         env:
           REPLICATED_APP: ${{ secrets.REPLICATED_APP }}
           REPLICATED_API_TOKEN: ${{ secrets.REPLICATED_API_TOKEN }}
-          SEQUENCE: ${{ steps.release.outputs.sequence }}
+          SEQUENCE: ${{ steps.beta.outputs.sequence }}
           VERSION: ${{ steps.tag.outputs.version }}
         run: |
-          # Beta receives every rc. Promoting this release there is only safe when
-          # its rc is the newest one; otherwise Beta already runs newer code (a
-          # later rc, or a backport promoted after main moved on), and this
-          # release would take it backwards.
-          NEWEST_RC=$(git tag --list 'openhands/*-rc.*' --sort=-v:refname | sed -n 1p)
-          NEWEST_RC_SHA=$(git rev-parse "${NEWEST_RC}^{commit}")
-          if [ "$NEWEST_RC_SHA" != "$(git rev-parse HEAD)" ]; then
-            echo "Beta already has ${NEWEST_RC}, which is newer than this release; leaving Beta alone."
-            echo "promoted=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          replicated release promote "$SEQUENCE" Beta --version "$VERSION" --app "$REPLICATED_APP"
-          echo "promoted=true" >> "$GITHUB_OUTPUT"
+          replicated release promote "$SEQUENCE" "$STABLE_CHANNEL" --version "$VERSION" --app "$REPLICATED_APP"
 
       - name: Tag the commit with the release sequence
         env:
-          SEQUENCE: ${{ steps.release.outputs.sequence }}
+          SEQUENCE: ${{ steps.beta.outputs.sequence }}
           RELEASE_TAG: ${{ steps.tag.outputs.tag }}
-          RELEASE_URL: ${{ steps.release.outputs.url }}
+          RELEASE_URL: ${{ steps.beta.outputs.url }}
         run: |
           TAG="Replicated/${STABLE_CHANNEL}/${SEQUENCE}"
           if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
@@ -157,18 +135,16 @@ jobs:
       - name: Summary
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.tag }}
-          SEQUENCE: ${{ steps.release.outputs.sequence }}
-          URL: ${{ steps.release.outputs.url }}
-          BETA: ${{ steps.beta.outputs.promoted }}
+          SEQUENCE: ${{ steps.beta.outputs.sequence }}
+          URL: ${{ steps.beta.outputs.url }}
         run: |
           {
-            echo "### Replicated stable release published"
+            echo "### Replicated release promoted to ${STABLE_CHANNEL}"
             echo ""
             echo "| Field | Value |"
             echo "| --- | --- |"
             echo "| Channel | ${STABLE_CHANNEL} |"
-            echo "| Also promoted to Beta | ${BETA} |"
             echo "| Release tag | \`${RELEASE_TAG}\` |"
-            echo "| Sequence | ${SEQUENCE} |"
+            echo "| Sequence (the one Beta tested) | ${SEQUENCE} |"
             echo "| Vendor portal | [Release ${SEQUENCE} overview](${URL}) |"
           } >> "$GITHUB_STEP_SUMMARY"
