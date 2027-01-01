@@ -1,4 +1,4 @@
-# Evaluation only: Sysbox on a dedicated AKS Ubuntu 24.04 pool (see README.md).
+# Opt-in Sysbox installer for a dedicated AKS Ubuntu 24.04 pool (see README.md).
 # This does not use, and must not run alongside, charts/infra `sysbox.enabled`
 # (both define the cluster-scoped RuntimeClass sysbox-runc). Create the
 # sysbox-aks-eval-scripts and sysbox-aks-eval-target ConfigMaps first, as

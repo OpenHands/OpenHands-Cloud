@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Evaluation only. Runs on the HOST of a dedicated AKS Ubuntu 24.04 node
+# Opt-in Sysbox support for AKS. Runs on the host of a dedicated Ubuntu 24.04 node
 # (nsenter from the sysbox-aks-eval DaemonSet; see README.md). It installs Sysbox
 # from staged nestybox artifacts and registers sysbox-runc with the node's
 # containerd 2.x through reconcile_containerd.py.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Evaluation only. Adds a NEW, fixed-capacity, dedicated Sysbox evaluation pool
+# Adds a new, fixed-capacity, dedicated Sysbox pool for opt-in support on AKS
 # to an existing cluster created by ../create-cluster.sh. Billable. Needs az,
 # kubectl and jq. It never updates or deletes an existing pool.
 #

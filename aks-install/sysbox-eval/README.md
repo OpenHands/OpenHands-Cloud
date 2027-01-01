@@ -1,7 +1,9 @@
-# Sysbox on AKS: two-day evaluation candidate
+# Opt-in Sysbox Support on AKS
 
-**Evaluation only.** This is opt-in and confined to one new, dedicated Ubuntu pool
-(`sbxeval` by default; set `SYSBOX_EVAL_POOL` to choose another name).
+Enable Sysbox on Azure Kubernetes Service (AKS) to build and run containers
+with Docker and Docker Compose in OpenHands sandboxes. Install Sysbox on one
+new, dedicated Ubuntu 24.04 pool. The default pool name is `sbxeval`. Set
+`SYSBOX_EVAL_POOL` to choose another name.
 It does not change the `infra` chart, the k0s/Embedded Cluster
 Sysbox path or the runc AKS baseline. Do not enable `infra` `sysbox.enabled` on
 the same cluster, because both define the RuntimeClass `sysbox-runc`.
@@ -376,8 +378,8 @@ The smoke pod runs with `runtimeClassName: sysbox-runc`, `hostUsers: false` and
 no privileges. It must show a non-identity `uid_map` and `sysboxfs` mounts,
 start dockerd, and complete a `docker build` and `docker run`.
 
-**Day one:** a *fresh* node in the eval pool reaches readiness and passes the smoke
-test with no manual host edits. Then apply `values-sysbox-eval.yaml` after the
+**Verify the install:** wait for a fresh node in the Sysbox pool to reach
+readiness and pass the smoke test. Then apply `values-sysbox-eval.yaml` after the
 baseline values with `helm upgrade`, and confirm a conversation sandbox lands in the eval pool with `runtimeClassName: sysbox-runc` and `hostUsers: false`. Remove
 the overlay to return to runc.
 
@@ -490,7 +492,7 @@ webhook rejects removing a taint configured on the pool (candidate v2).
 
 ## Scale from zero (opt-in bootstrap)
 
-**Opt-in, evaluation only.** Without `bootstrap-capacity.yaml` nothing below
+**Optional scale from zero.** Without `bootstrap-capacity.yaml` nothing below
 exists, and the seeded autoscaling path above is unchanged.
 
 **The gap:** the `sysbox-runc` RuntimeClass selects the dynamic readiness

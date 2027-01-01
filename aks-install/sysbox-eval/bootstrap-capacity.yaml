@@ -1,4 +1,4 @@
-# Evaluation only, OPT-IN: zero-node bootstrap for the Sysbox eval pool (see
+# Optional scale-from-zero bootstrap for the dedicated AKS Sysbox pool (see
 # README.md, "Scale from zero (opt-in bootstrap)"). Apply after installer.yaml.
 # Without this file nothing here exists and behaviour is unchanged.
 #

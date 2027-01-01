@@ -1,6 +1,6 @@
 ---
 name: aks-install
-description: Stand up an OpenHands Enterprise Helm install on a dedicated Azure AKS cluster using aks-install/, standard runc sandboxes, Traefik, trusted wildcard TLS, and Azure Disk CSI. Use when a reproduction needs real Azure storage, ingress or node-pool behaviour that KinD cannot provide, and the target environment is Azure/AKS.
+description: Stand up an OpenHands Enterprise Helm install on a dedicated Azure AKS cluster using aks-install/, runc or opt-in Sysbox sandboxes, Traefik, trusted wildcard TLS, and Azure Disk CSI. Use when a reproduction needs real Azure storage, ingress or node-pool behaviour that KinD cannot provide, and the target environment is Azure/AKS.
 ---
 
 # AKS test Helm install
@@ -27,14 +27,15 @@ has not been run end to end on a fresh cluster.
   the node's disk-attachment limits; do not copy EKS CSI or IRSA setup.
 - **The load balancer supplies an IP.** Create a wildcard A record pointing at the
   Traefik Service's external IP. DNS can remain with an existing provider.
-- **Use the default runc runtime.** Do not install Sysbox, label nodes for its
-  installer or modify containerd. The values template sets an empty
-  `RUNTIME_CLASS`, `SET_HOST_USERS: "false"`, and a dedicated sandbox selector.
-  Docker/Compose inside the sandbox is unavailable; runc does not provide Sysbox's
-  additional isolation. The only exception is the explicitly opt-in, evaluation-only
-  Sysbox path on a separate dedicated pool in `aks-install/sysbox-eval/`. Follow its
-  README; never use `charts/infra` Sysbox (k0s-specific) or upstream
-  `sysbox-deploy-k8s` on AKS.
+- **Start with runc.** The values template sets an empty `RUNTIME_CLASS`,
+  `SET_HOST_USERS: "false"`, and a dedicated sandbox selector. Verify an ordinary
+  conversation with these values before enabling Sysbox.
+- **Enable Sysbox when Docker or Docker Compose is needed inside sandboxes.**
+  OpenHands Helm 0.139.0 adds opt-in Sysbox support for AKS on a separate,
+  dedicated Ubuntu 24.04 user node pool with containerd 2.x. Follow the
+  [AKS Sysbox runbook](../../aks-install/sysbox-eval/README.md) to install and
+  verify the runtime before adding its Helm overlay. Use the AKS-specific
+  installer for this pool.
 
 ## Ask the user before starting
 
@@ -119,8 +120,9 @@ helm upgrade openhands <licensed-chart-source> --version 0.74.0 \
   --namespace openhands -f /tmp/aks-values.yaml -f /tmp/aks-automation-values.yaml --timeout 10m
 ```
 
-Preserve the four runc settings on
-every upgrade; later overlays must not restore the chart's Sysbox defaults.
+For runc sandboxes, preserve the four runc settings on every upgrade. To
+enable Sysbox, apply the AKS Sysbox overlay last after the dedicated pool is
+verified.
 
 ## Constraints that bite (do not "fix" these away)
 
@@ -128,7 +130,7 @@ every upgrade; later overlays must not restore the chart's Sysbox defaults.
   `workload=openhands-platform`. Put `workload=openhands-sandbox` in the sandbox
   node pool's persistent labels so replacement and autoscaled nodes inherit it.
   Match custom pool taints with runtime tolerations.
-- **Retain the runc overrides.** `RUNTIME_CLASS: ""` uses the node's default
+- **Retain the runc overrides when using runc.** `RUNTIME_CLASS: ""` uses the node's default
   runtime, and `SET_HOST_USERS: "false"` leaves the host-user override unset.
   Keep `RUNTIME_NODE_SELECTOR` and `RUNTIME_TOLERATIONS` from the template.
 - **Azure Disk workspaces are RWO.** Wait for the first writer pod to be removed
@@ -157,7 +159,9 @@ every upgrade; later overlays must not restore the chart's Sysbox defaults.
 - GitHub login completes and a conversation executes `pwd`, writes a workspace
   file and reads it back.
 - The sandbox pod runs in `openhands-runtimes` on the dedicated sandbox pool,
-  with no `runtimeClassName` or `hostUsers` override.
+  with no `runtimeClassName` or `hostUsers` override when using runc. With
+  Sysbox enabled, verify `runtimeClassName: sysbox-runc`, `hostUsers: false`,
+  and a Docker build and run on the dedicated Sysbox pool.
 - Stop the conversation runtime and reopen it; the workspace file persists.
 
 For optional Azure Disk reattachment and expansion checks, follow
