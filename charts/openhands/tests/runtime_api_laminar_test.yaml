@@ -1,0 +1,44 @@
+suite: Runtime API Laminar configuration
+templates:
+  - runtime-api-laminar-config.yaml
+tests:
+  - it: passes only Secret references and transport settings for native Analytics
+    set:
+      laminar.enabled: true
+      laminar.forceHttp: true
+      laminar.httpPort: 8000
+    asserts:
+      - equal:
+          path: data["laminar.json"]
+          value: '{"apiKeySecret":{"key":"LMNR_PROJECT_API_KEY","name":"lmnr-project-api-key"},"baseUrlSecret":{"key":"LMNR_BASE_URL","name":"lmnr-base-url"},"enabled":true,"forceHttp":true,"httpPort":8000,"version":1}'
+  - it: disables automatic sandbox tracing when Analytics is off
+    set:
+      laminar.enabled: false
+    asserts:
+      - equal:
+          path: data["laminar.json"]
+          value: '{"enabled":false,"version":1}'
+  - it: respects an explicit app-level exporter endpoint
+    set:
+      laminar.enabled: true
+      env.LMNR_BASE_URL: https://custom.example.invalid
+    asserts:
+      - equal:
+          path: data["laminar.json"]
+          value: '{"enabled":false,"version":1}'
+  - it: respects an explicitly empty shared agent-server exporter key
+    set:
+      laminar.enabled: true
+      global.agentServerEnv.LMNR_PROJECT_API_KEY: ""
+    asserts:
+      - equal:
+          path: data["laminar.json"]
+          value: '{"enabled":false,"version":1}'
+  - it: respects a legacy agent-server exporter override
+    set:
+      laminar.enabled: true
+      env.OH_AGENT_SERVER_ENV: '{"LMNR_HTTP_PORT":"8000"}'
+    asserts:
+      - equal:
+          path: data["laminar.json"]
+          value: '{"enabled":false,"version":1}'
