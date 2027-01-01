@@ -171,6 +171,20 @@
       name: {{ .Values.serviceKeyFromSecret.name }}
       key: {{ .Values.serviceKeyFromSecret.key }}
 {{- end }}
+{{- $automationEnv := .Values.env | default dict }}
+{{- $gitlabBroker := lower (toString (get $automationEnv "AUTOMATION_BROKERED_GIT_LAUNCH_ENABLED")) }}
+{{- $githubBroker := lower (toString (get $automationEnv "AUTOMATION_BROKERED_GITHUB_LAUNCH_ENABLED")) }}
+{{- $brokered := or (has $gitlabBroker (list "true" "1")) (has $githubBroker (list "true" "1")) }}
+{{- if and $brokered (not .Values.runCallbackSigningKeyFromSecret) (not (get $automationEnv "AUTOMATION_RUN_CALLBACK_SIGNING_KEY")) }}
+{{- fail "Brokered Git automation requires automation.runCallbackSigningKeyFromSecret to sign its run callbacks." }}
+{{- end }}
+{{- with .Values.runCallbackSigningKeyFromSecret }}
+- name: AUTOMATION_RUN_CALLBACK_SIGNING_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "automation.runCallbackSigningKeyFromSecret.name is required" .name | quote }}
+      key: {{ required "automation.runCallbackSigningKeyFromSecret.key is required" .key | quote }}
+{{- end }}
 # Automation webhook secret for verifying webhook signatures
 {{- if .Values.automationWebhookSecretFromSecret }}
 - name: AUTOMATION_WEBHOOK_SECRET

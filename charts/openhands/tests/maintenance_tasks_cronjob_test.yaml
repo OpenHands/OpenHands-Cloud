@@ -2,6 +2,19 @@ suite: openhands maintenance tasks cronjob
 templates:
   - maintenance-tasks-cronjob.yaml
 tests:
+  - it: does not mount the Automation service key
+    set:
+      maintenanceTasks.enabled: true
+      automationServiceKey.enabled: true
+      automationServiceKey.existingSecret: automation-service-credential
+      automationServiceKey.secretKey: token
+    asserts:
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: AUTOMATIONS_SERVICE_KEY
+          any: true
+
   - it: is enabled by default
     set:
       enabled: true

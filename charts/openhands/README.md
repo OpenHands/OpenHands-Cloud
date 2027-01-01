@@ -174,6 +174,18 @@ with `python -m server.gitlab_relay`. Sandboxes reach it directly over TLS
 through a ClusterIP Service on port 443, so the relay sees each sandbox's own
 pod IP. No Ingress routes to it. See `examples/gitlab-relay.yaml`.
 
+For Enterprise images that support Git HTTPS forwarding, set
+`global.gitlabRelay.gitEgressProxy.url` to an operator-managed HTTP CONNECT
+endpoint such as `http://git-egress.example.internal:8080`. Only the relay
+receives this setting. Keep the service reachable only from relay workloads and allow only approved Git hosts at the
+proxy. Use a separate private listener, policy, and CA from the sandbox-facing
+Secret Proxy. The relay uses the packaged public roots when no dedicated trust
+bundle is configured. TLS-intercepting proxies require
+`global.gitlabRelay.gitEgressProxy.existingCASecret`, an existing Secret with a
+`ca.crt` verification bundle. The relay mounts that file read-only. Restart the
+relay after rotating the bundle. An empty URL leaves existing deployments on
+their current forwarding path.
+
 What the chart renders:
 
 - The relay Deployment. It terminates TLS with an existing `kubernetes.io/tls`
@@ -205,7 +217,21 @@ What the chart renders:
   exact relay hostname appended to its `NO_PROXY` (existing entries kept), on
   the app's `OH_AGENT_SERVER_ENV` and the warm-runtime env alike.
 
-Rendering fails unless GitLab is enabled, runtime-api runs in this cluster with
+For GitHub, set the organization allowlist and application settings in the app
+environment. The chart forwards the effective `GITHUB_BROKER_ENABLED` and
+`GITHUB_BROKER_ORG_IDS` for automation, and
+`GITHUB_INTERACTIVE_BROKER_ENABLED`, `GITHUB_INTERACTIVE_BROKER_ORG_IDS`,
+`GITHUB_INTERACTIVE_BROKER_APP_ID`, and
+`GITHUB_INTERACTIVE_BROKER_PROVIDER_ID` for conversations. Enable
+the corresponding brokered launch flags in the Automation release for
+scheduled and webhook runs. Set `automation.runCallbackSigningKeyFromSecret`
+to a Secret name and key holding at least 32 bytes of signing material so
+the Automation backend can authenticate run callbacks.
+The app server receives the Automation service key. The Automation subchart
+configures its client key separately. Other Enterprise workloads that share
+the common environment do not receive the server key.
+
+Rendering fails unless GitLab or a GitHub broker is enabled, runtime-api runs in this cluster with
 `runtime-api.podIdentity.enabled`, `baseUrl` is the relay Service's in-cluster
 HTTPS URL ending in `/api/git-relay/gitlab`, the TLS Secret is named, and
 sandboxes mount a CA bundle (`runtime-api.env.ADDITIONAL_CONFIGMAPS`, from a
