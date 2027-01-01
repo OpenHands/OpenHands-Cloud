@@ -1869,6 +1869,65 @@ spec:
           help_text: Password for the Automations database role. Leave blank unless you created that role yourself with a different password, in which case enter it here. Note that changing this does not change the password in PostgreSQL.
           type: password
           when: 'repl{{ and (ConfigOptionEquals "automations_enabled" "1") (ConfigOptionEquals "postgres_type" "external_postgres") (ConfigOptionEquals "external_postgres_create_databases" "0") }}'
+        # Optional read replica of the external PostgreSQL server. Automations
+        # sends heavy read-only queries here instead of the primary. Blank host,
+        # the default, keeps everything on the primary. Every other field falls
+        # back to the primary's value when blank, except the port and SSL mode,
+        # which have their own defaults below.
+        - name: automations_read_db_host
+          title: Automations Read Replica Host
+          help_text: Hostname of a read replica of the external PostgreSQL server. Available only with External PostgreSQL; the embedded PostgreSQL has no replica. Leave blank, the default, to run all Automations queries on the primary.
+          type: text
+          default: ""
+          when: 'repl{{ and (ConfigOptionEquals "automations_enabled" "1") (ConfigOptionEquals "postgres_type" "external_postgres") }}'
+        - name: automations_read_db_port
+          title: Automations Read Replica Port
+          help_text: Port of the read replica.
+          type: text
+          default: "5432"
+          when: 'repl{{ and (ConfigOptionEquals "automations_enabled" "1") (ConfigOptionEquals "postgres_type" "external_postgres") (not (ConfigOptionEquals "automations_read_db_host" "")) }}'
+          validation:
+            regex:
+              pattern: ^[0-9]+$
+              message: Must be a port number.
+        - name: automations_read_db_ssl_mode
+          title: Automations Read Replica SSL Mode
+          help_text: Choose whether OpenHands should require SSL when connecting to the read replica.
+          type: select_one
+          default: "prefer"
+          when: 'repl{{ and (ConfigOptionEquals "automations_enabled" "1") (ConfigOptionEquals "postgres_type" "external_postgres") (not (ConfigOptionEquals "automations_read_db_host" "")) }}'
+          items:
+            - name: "prefer"
+              title: "Prefer SSL"
+            - name: "require"
+              title: "Require SSL"
+            - name: "disable"
+              title: "Disable SSL"
+        - name: automations_read_db_name
+          title: Automations Read Replica Database
+          help_text: Database to read on the replica. Leave blank to use the Automations database name above.
+          type: text
+          default: ""
+          when: 'repl{{ and (ConfigOptionEquals "automations_enabled" "1") (ConfigOptionEquals "postgres_type" "external_postgres") (not (ConfigOptionEquals "automations_read_db_host" "")) }}'
+        - name: automations_read_db_username
+          title: Automations Read Replica User
+          help_text: Read-only PostgreSQL role for the replica. Leave blank to connect as the Automations database user. When Create Databases Automatically is on and a password is set, this role is created for you with SELECT access only.
+          type: text
+          default: ""
+          when: 'repl{{ and (ConfigOptionEquals "automations_enabled" "1") (ConfigOptionEquals "postgres_type" "external_postgres") (not (ConfigOptionEquals "automations_read_db_host" "")) }}'
+        - name: automations_read_db_password
+          title: Automations Read Replica Password
+          help_text: Password for the read replica role. Used only when a read replica user is set. Leave blank to connect with the Automations database password. Changing this does not change the password in PostgreSQL.
+          type: password
+          when: 'repl{{ and (ConfigOptionEquals "automations_enabled" "1") (ConfigOptionEquals "postgres_type" "external_postgres") (not (ConfigOptionEquals "automations_read_db_host" "")) }}'
+        # With automatic creation on, the grants are always applied, because
+        # the read role needs SELECT on tables that the migrations create.
+        - name: automations_read_db_apply_grants
+          title: Grant Read Replica User Access Automatically
+          help_text: After each upgrade, grant the read replica user SELECT on the Automations tables and sequences. The role must already exist. Turn this off if you manage the role's grants yourself. Needs an Automations image that supports read replicas.
+          type: bool
+          default: "1"
+          when: 'repl{{ and (ConfigOptionEquals "automations_enabled" "1") (ConfigOptionEquals "postgres_type" "external_postgres") (not (ConfigOptionEquals "automations_read_db_host" "")) (not (ConfigOptionEquals "automations_read_db_username" "")) (ConfigOptionEquals "external_postgres_create_databases" "0") }}'
         - name: automations_sandbox_cleanup_delay_seconds
           title: Conversation Archive Delay (seconds)
           help_text: >-
