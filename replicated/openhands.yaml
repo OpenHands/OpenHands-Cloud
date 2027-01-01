@@ -301,7 +301,7 @@ spec:
         - /etc/litellm/config.yaml
         - --use_v2_migration_resolver
       image:
-        repository: 'images.r9.all-hands.dev/proxy/{{repl LicenseFieldValue "appSlug"}}/ghcr.io/berriai/litellm-database'
+        repository: 'images.r9.all-hands.dev/proxy/{{repl LicenseFieldValue "appSlug"}}/ghcr.io/berriai/litellm'
       imagePullSecrets:
         - name: '{{repl ImagePullSecretName }}'
       environmentSecrets:
@@ -954,7 +954,7 @@ spec:
             repository: '{{repl LocalRegistryHost }}/{{repl LocalRegistryNamespace }}/ohe-minio-mc'
         litellm-helm:
           image:
-            repository: '{{repl LocalRegistryHost }}/{{repl LocalRegistryNamespace }}/litellm-database'
+            repository: '{{repl LocalRegistryHost }}/{{repl LocalRegistryNamespace }}/litellm'
         runtime-api:
           image:
             repository: '{{repl LocalRegistryHost }}/{{repl LocalRegistryNamespace }}/runtime-api'

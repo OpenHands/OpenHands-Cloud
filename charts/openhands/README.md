@@ -1353,6 +1353,15 @@ To upgrade the chart:
 helm upgrade openhands -n openhands . -f my-values.yaml -n openhands
 ```
 
+### LiteLLM 1.110 to 1.114
+
+The bundled LiteLLM proxy moves from `ghcr.io/berriai/litellm-database:1.110.4` to `ghcr.io/berriai/litellm:1.114.3`. LiteLLM 1.110 and earlier are affected by the proxy security advisories of 2026-12-18. [GHSA-pr9m-xfj5-j534](https://github.com/BerriAI/litellm/security/advisories/GHSA-pr9m-xfj5-j534) lets a caller with no key create a proxy admin, and [GHSA-w3rf-r5cc-8jcg](https://github.com/BerriAI/litellm/security/advisories/GHSA-w3rf-r5cc-8jcg) lets a proxy admin run code in the proxy container, which holds the provider keys and the database URL. Upgrade soon if anyone you do not trust can reach the proxy hostname, and until then limit who can reach it.
+
+- LiteLLM stopped publishing `litellm-database` after 1.110. If you mirror images or allow-list registries, add `ghcr.io/berriai/litellm`. The image is about twice the size.
+- If your values set `litellm-helm.image.tag` to a release older than 1.111, also set `litellm-helm.image.repository: ghcr.io/berriai/litellm-database`, or drop the tag. Those releases are still affected.
+- The proxy now runs as uid 65532 instead of root. Files you mount into it must be readable by that user.
+- On first start the proxy migrates its database (45 migrations from 1.110.4), and the old pod serves until the new one is ready. The migrations are one-way, so back up the `litellm` database first if you may need to return to 1.110.
+
 ### Keycloak 26.3 to 26.8
 
 The bundled Keycloak moves from `bitnamilegacy/keycloak:26.3.0` to Keycloak 26.8.2. On first start, Keycloak migrates its database to the 26.8 schema, and Keycloak 26.3 cannot run against it afterwards.
@@ -1403,7 +1412,7 @@ Note: This will not delete any PVCs or secrets created. You'll need to delete th
 
 ### Budget policy changes
 
-The bundled LiteLLM proxy uses unmodified 1.110.4 pinned by digest and
+The bundled LiteLLM proxy uses unmodified 1.114.3 pinned by digest and
 `litellm-helm.proxy_config.general_settings.user_api_key_cache_ttl: 0`.
 Both are required for a budget change (including disabling a user's limit)
 to affect the next request using an existing key. Older proxies can keep enforcing
