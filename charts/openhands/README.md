@@ -1353,6 +1353,15 @@ To upgrade the chart:
 helm upgrade openhands -n openhands . -f my-values.yaml -n openhands
 ```
 
+### LiteLLM 1.110 to 1.114
+
+The bundled LiteLLM proxy moves from `ghcr.io/berriai/litellm-database:1.110.4` to `ghcr.io/berriai/litellm:1.114.3`, a maintained upstream release. The 1.109 to 1.111 lines no longer receive upstream fixes, so plan this upgrade promptly.
+
+- LiteLLM stopped publishing `litellm-database` after 1.110. If you mirror images or allow-list registries, add `ghcr.io/berriai/litellm`. The image is about twice the size.
+- If your values set `litellm-helm.image.tag` to a release older than 1.111, also set `litellm-helm.image.repository: ghcr.io/berriai/litellm-database`, or drop the tag.
+- The proxy now runs as uid 65532 instead of root. Files you mount into it must be readable by that user.
+- On first start the proxy migrates its database (45 migrations from 1.110.4), and the old pod serves until the new one is ready. The migrations are one-way, so back up the `litellm` database first if you may need to return to 1.110.
+
 ### Keycloak 26.3 to 26.8
 
 The bundled Keycloak moves from `bitnamilegacy/keycloak:26.3.0` to Keycloak 26.8.2. On first start, Keycloak migrates its database to the 26.8 schema, and Keycloak 26.3 cannot run against it afterwards.
@@ -1403,7 +1412,7 @@ Note: This will not delete any PVCs or secrets created. You'll need to delete th
 
 ### Budget policy changes
 
-The bundled LiteLLM proxy uses unmodified 1.110.4 pinned by digest and
+The bundled LiteLLM proxy uses unmodified 1.114.3 pinned by digest and
 `litellm-helm.proxy_config.general_settings.user_api_key_cache_ttl: 0`.
 Both are required for a budget change (including disabling a user's limit)
 to affect the next request using an existing key. Older proxies can keep enforcing

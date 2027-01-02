@@ -813,8 +813,13 @@ litellm-helm:
   # 1.103.6 includes the zero-cost model budget fix and startup model-catalog retries.
   #
   # 1.110.4 supports Anthropic workload identity federation.
+  #
+  # From 1.111 the proxy ships only as ghcr.io/berriai/litellm (litellm-database
+  # stops at 1.110.x) and runs as uid 65532 instead of root. The 1.109-1.111
+  # lines no longer receive upstream fixes.
   image:
-    tag: "1.110.4@sha256:d8cd8c5b8bde7e3959b22f5adbd5492d5a12be143173ebb1c7a4f30d07028005"
+    repository: ghcr.io/berriai/litellm
+    tag: "1.114.3@sha256:7a0601d48a654c4712630e5aa91a3c1cf65194b5dbf9d91a29922e91a064021a"
   masterkeySecretName: lite-llm-api-key
   masterkeySecretKey: lite-llm-api-key
   environmentSecrets: [litellm-env-secrets]
