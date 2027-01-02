@@ -1980,6 +1980,46 @@ global:
       - https_proxy
       - no_proxy
       - SSL_VERIFY
+  # The scope gateway of the Cyber flavor: the only way out of a security
+  # test's sandbox. Off by default; with it off nothing of Cyber is rendered.
+  #
+  # A security test runs in a sandbox of one sandbox spec (sandboxSpecId),
+  # which runtime-api places in one egress group (egressGroup). This chart
+  # renders a NetworkPolicy that leaves pods of that group no egress but DNS,
+  # the ingress controller, the bundled LiteLLM and the gateway, and one that
+  # lets only those pods reach the gateway. The gateway allows each test its
+  # one verified hostname, read-only. Both policies need a network plugin that
+  # enforces NetworkPolicy, and any other policy that selects those pods and
+  # allows more must exclude the group (see the runtime-api README, "Named
+  # egress groups"). The app also needs runtime-api.podIdentity.enabled, which
+  # is how the gateway knows which sandbox is calling.
+  cyberGateway:
+    enabled: false
+    # The gateway's image: the app's code with the cyber-gateway dependency
+    # group (containers/cyber-gateway in the Enterprise repository).
+    image:
+      repository: ""
+      tag: ""
+    # One replica: a test's request rate is counted in the gateway's memory.
+    port: 8080
+    # The sandbox spec (a runtime-api warm runtime config) for security tests,
+    # and the egress group that spec puts its sandboxes in. Both required.
+    sandboxSpecId: ""
+    egressGroup: ""
+    ca:
+      # Existing Secret in the release namespace with the gateway's CA:
+      # "mitmproxy-ca.pem" (key and certificate, for the gateway only) and
+      # "mitmproxy-ca-cert.pem" (the certificate alone, which the app hands to
+      # each security test's sandbox so it can trust the gateway).
+      existingSecret: ""
+    # More egress rules (NetworkPolicy format) for a security test's sandbox,
+    # beside the gateway, cluster DNS, the ingress controller and the bundled
+    # LiteLLM (the last three as sandboxNetworkPolicy sets them). For what
+    # this installation's sandboxes need to work and cannot reach that way,
+    # such as a model proxy outside the cluster. Every rule is something a
+    # security test can reach without the gateway: never add the internet.
+    sandboxExtraEgress: []
+    resources: {}
   scheduling:
     # Affinity applied to every pod this chart and its OpenHands subcharts own
     # (Deployments, Jobs and CronJobs alike). Node-level DaemonSets are exempt

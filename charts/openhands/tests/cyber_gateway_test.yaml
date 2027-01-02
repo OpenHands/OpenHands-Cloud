@@ -1,0 +1,126 @@
+suite: cyber scope gateway
+templates:
+  - cyber-gateway.yaml
+  - sandbox-network-policy.yaml
+  - deployment.yaml
+  # deployment.yaml unconditionally checksums this ConfigMap into its pod
+  # annotations, so it must be compiled alongside it for the render to succeed.
+  - litellm-config-script.yaml
+set:
+  enabled: true
+tests:
+  - it: renders nothing of Cyber by default
+    asserts:
+      - template: cyber-gateway.yaml
+        hasDocuments:
+          count: 0
+      - template: deployment.yaml
+        notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="CYBER_SANDBOX_SPEC_ID")]
+      - template: deployment.yaml
+        notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="CYBER_GATEWAY_PROXY_URL")]
+
+  - it: refuses the local-development stand-in for DNS verification in any deployment
+    set:
+      env.CYBER_LOCAL_TEST_HOSTNAMES: shop.test
+    asserts:
+      - template: deployment.yaml
+        failedTemplate:
+          errorMessage: env.CYBER_LOCAL_TEST_HOSTNAMES is for local development only and cannot be set in a deployment.
+
+  - it: runs the gateway and tells the app where it is
+    set:
+      global.cyberGateway:
+        enabled: true
+        image:
+          repository: registry.example.com/openhands-cyber-gateway
+          tag: "1.0.0"
+        sandboxSpecId: cyber
+        egressGroup: cyber
+        ca:
+          existingSecret: cyber-gateway-ca
+    release:
+      namespace: openhands
+    asserts:
+      - template: cyber-gateway.yaml
+        hasDocuments:
+          count: 4
+      - template: cyber-gateway.yaml
+        documentIndex: 0
+        equal:
+          path: spec.template.spec.containers[0].command
+          value: ["python", "-m", "server.cyber.gateway"]
+      - template: cyber-gateway.yaml
+        documentIndex: 0
+        equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example.com/openhands-cyber-gateway:1.0.0
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CYBER_GATEWAY_PROXY_URL
+            value: http://openhands-cyber-gateway.openhands.svc:8080
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CYBER_EGRESS_GROUP
+            value: cyber
+
+  - it: leaves a security test's sandbox no way out but the gateway
+    set:
+      global.cyberGateway:
+        enabled: true
+        image:
+          repository: registry.example.com/openhands-cyber-gateway
+          tag: "1.0.0"
+        sandboxSpecId: cyber
+        egressGroup: cyber
+        ca:
+          existingSecret: cyber-gateway-ca
+      sandboxNetworkPolicy.enabled: true
+    asserts:
+      # Only sandboxes of the Cyber group reach the gateway.
+      - template: cyber-gateway.yaml
+        documentIndex: 2
+        equal:
+          path: spec.ingress[0].from[0].podSelector.matchLabels
+          value:
+            sandbox.openhands.dev/egress-group: cyber
+      # Their own policy allows the gateway and no address on the internet.
+      - template: cyber-gateway.yaml
+        documentIndex: 3
+        equal:
+          path: spec.podSelector.matchLabels
+          value:
+            sandbox.openhands.dev/egress-group: cyber
+      - template: cyber-gateway.yaml
+        documentIndex: 3
+        equal:
+          path: spec.egress[0].to[0].podSelector.matchLabels.app
+          value: openhands-cyber-gateway
+      - template: cyber-gateway.yaml
+        documentIndex: 3
+        notExists:
+          path: spec.egress[?(@.to[0].ipBlock.cidr=="0.0.0.0/0")]
+      # The general sandbox policy, which allows the internet, leaves them out.
+      - template: sandbox-network-policy.yaml
+        contains:
+          path: spec.podSelector.matchExpressions
+          content:
+            key: sandbox.openhands.dev/egress-group
+            operator: NotIn
+            values: ["cyber"]
+
+  - it: does not change the general sandbox policy while the gateway is off
+    set:
+      sandboxNetworkPolicy.enabled: true
+    asserts:
+      - template: sandbox-network-policy.yaml
+        equal:
+          path: spec.podSelector.matchExpressions
+          value:
+            - key: runtime_id
+              operator: Exists
