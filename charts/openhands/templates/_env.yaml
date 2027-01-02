@@ -32,6 +32,25 @@
 {{- end }}
 - name: OPENHANDS_ENTERPRISE_RELEASE
   value: {{ .Chart.Version | quote }}
+{{- /* The stand-in for a Cyber domain's DNS verification is for a developer's
+       machine. No deployment may carry it. */}}
+{{- if hasKey (.Values.env | default dict) "CYBER_LOCAL_TEST_HOSTNAMES" }}
+{{- fail "env.CYBER_LOCAL_TEST_HOSTNAMES is for local development only and cannot be set in a deployment." }}
+{{- end }}
+{{- $cyberGateway := .Values.global.cyberGateway | default dict }}
+{{- if $cyberGateway.enabled }}
+- name: CYBER_SANDBOX_SPEC_ID
+  value: {{ required "global.cyberGateway.sandboxSpecId is required" $cyberGateway.sandboxSpecId | quote }}
+- name: CYBER_EGRESS_GROUP
+  value: {{ required "global.cyberGateway.egressGroup is required" $cyberGateway.egressGroup | quote }}
+- name: CYBER_GATEWAY_PROXY_URL
+  value: {{ printf "http://openhands-cyber-gateway.%s.svc:%d" .Release.Namespace ($cyberGateway.port | default 8080 | int) | quote }}
+- name: CYBER_GATEWAY_CA_PEM
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "global.cyberGateway.ca.existingSecret is required" ($cyberGateway.ca | default dict).existingSecret | quote }}
+      key: mitmproxy-ca-cert.pem
+{{- end }}
 {{- $agentCanvas := index .Values "agent-canvas" | default dict }}
 {{- $agentCanvasMounts := ($agentCanvas.staticServer | default dict).extraMounts }}
 {{- if and $agentCanvas.enabled $agentCanvasMounts }}

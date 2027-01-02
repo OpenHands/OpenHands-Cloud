@@ -1,0 +1,218 @@
+{{- $cyber := .Values.global.cyberGateway | default dict }}
+{{- if and .Values.enabled $cyber.enabled }}
+{{- $name := "openhands-cyber-gateway" }}
+{{- $port := $cyber.port | default 8080 | int }}
+{{- $group := required "global.cyberGateway.egressGroup is required" $cyber.egressGroup }}
+{{- $caSecret := required "global.cyberGateway.ca.existingSecret is required" ($cyber.ca | default dict).existingSecret }}
+{{- $image := $cyber.image | default dict }}
+{{- $np := .Values.sandboxNetworkPolicy }}
+{{- $litellm := index .Values "litellm-helm" | default dict }}
+{{- /*
+The scope gateway of the Cyber flavor (python -m server.cyber.gateway): the
+only way out of a security test's sandbox. It reads the app's database to know
+which test a connection belongs to and whether that test is still running, and
+asks the Runtime API which pod a test's sandbox is, so it gets the app's env.
+It runs no migrations and needs no Kubernetes API access.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "openhands.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cyber-gateway
+    app: {{ $name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        {{- include "openhands.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: cyber-gateway
+        app: {{ $name }}
+      annotations:
+        {{- if .Values.secretsChecksum }}
+        checksum/config-secrets: {{ .Values.secretsChecksum | quote }}
+        {{- end }}
+        {{- include "openhands.caBundle.checksumAnnotation" . | nindent 8 }}
+    spec:
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      {{- with .Values.securityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (include "openhands.affinity" .) }}
+      affinity:
+        {{- . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: cyber-gateway-ca
+          secret:
+            secretName: {{ $caSecret }}
+            defaultMode: 0440
+            items:
+              - key: mitmproxy-ca.pem
+                path: mitmproxy-ca.pem
+        {{- include "openhands.caBundle.volume" . | nindent 8 }}
+      containers:
+      - name: cyber-gateway
+        imagePullPolicy: Always
+        image: '{{ required "global.cyberGateway.image.repository is required" $image.repository }}:{{ required "global.cyberGateway.image.tag is required" $image.tag }}'
+        command: ["python", "-m", "server.cyber.gateway"]
+        ports:
+        - name: proxy
+          containerPort: {{ $port }}
+          protocol: TCP
+        resources:
+          {{- toYaml ($cyber.resources | default dict) | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        startupProbe:
+          tcpSocket:
+            port: proxy
+          failureThreshold: 30
+          periodSeconds: 10
+        readinessProbe:
+          tcpSocket:
+            port: proxy
+          periodSeconds: 10
+          failureThreshold: 3
+        livenessProbe:
+          tcpSocket:
+            port: proxy
+          periodSeconds: 10
+          failureThreshold: 3
+        volumeMounts:
+          - name: cyber-gateway-ca
+            mountPath: /etc/openhands-cyber-gateway
+            readOnly: true
+          {{- include "openhands.caBundle.volumeMount" . | nindent 10 }}
+        env:
+        {{- include "openhands.env" . | nindent 8 }}
+        - name: CYBER_GATEWAY_LISTEN_PORT
+          value: {{ $port | quote }}
+        {{- /* Read-only: the gateway uses the CA from a private copy. */}}
+        - name: CYBER_GATEWAY_CONFDIR
+          value: /etc/openhands-cyber-gateway
+        {{- include "openhands.caBundle.env" . | nindent 8 }}
+---
+{{- /* In-cluster only: always ClusterIP, and no Ingress routes to it. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "openhands.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cyber-gateway
+    app: {{ $name }}
+spec:
+  type: ClusterIP
+  ports:
+  - name: proxy
+    port: {{ $port }}
+    protocol: TCP
+    targetPort: proxy
+  selector:
+    app: {{ $name }}
+---
+{{- /*
+Who may reach the gateway: only sandboxes of the Cyber egress group, in the
+sandbox namespace. The kubelet's probes come from the pod's own node, which
+Kubernetes allows regardless of policy.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "openhands.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cyber-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ $name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "openhands.sandboxNamespace" . }}
+          podSelector:
+            matchLabels:
+              sandbox.openhands.dev/egress-group: {{ $group | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ $port }}
+---
+{{- /*
+Where a security test's sandbox may go: the gateway, and what every sandbox
+needs to work at all (DNS, the ingress controller in front of the app, the
+bundled LiteLLM, and what global.cyberGateway.sandboxExtraEgress adds for this
+installation). Nothing else, and no address on the internet: the tested site
+is reached through the gateway only.
+
+Policies add up. This one cannot take away what another policy allows the same
+pods; the chart's own sandbox policy leaves this group out, and so must any
+policy an operator adds.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-sandbox-egress" $name }}
+  namespace: {{ include "openhands.sandboxNamespace" . }}
+  labels:
+    {{- include "openhands.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cyber-gateway
+spec:
+  podSelector:
+    matchLabels:
+      sandbox.openhands.dev/egress-group: {{ $group | quote }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              app: {{ $name }}
+      ports:
+        - protocol: TCP
+          port: {{ $port }}
+    {{- /* The same cluster DNS and ingress controller rules as every other
+           sandbox: the app's own address is reached through the controller. */}}
+    {{- if $np.dns.enabled }}
+    {{- include "openhands.sandboxNetworkPolicy.rule" (dict "name" "dns" "rule" $np.dns) | nindent 4 }}
+    {{- end }}
+    {{- if $np.ingressController.enabled }}
+    {{- include "openhands.sandboxNetworkPolicy.rule" (dict "name" "ingressController" "rule" $np.ingressController) | nindent 4 }}
+    {{- end }}
+    {{- if $litellm.enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $litellm.nameOverride | default "litellm" }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - protocol: TCP
+          port: {{ dig "service" "port" 4000 $litellm }}
+    {{- end }}
+    {{- with $cyber.sandboxExtraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

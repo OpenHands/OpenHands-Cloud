@@ -31,6 +31,15 @@ spec:
     matchExpressions:
       - key: runtime_id
         operator: Exists
+      {{- with (.Values.global.cyberGateway | default dict) }}
+      {{- if and .enabled .egressGroup }}
+      {{- /* Policies add up: a Cyber sandbox selected here would reach the
+             internet past the scope gateway. It has a policy of its own. */}}
+      - key: sandbox.openhands.dev/egress-group
+        operator: NotIn
+        values: [{{ .egressGroup | quote }}]
+      {{- end }}
+      {{- end }}
   policyTypes:
     - Egress
   egress:

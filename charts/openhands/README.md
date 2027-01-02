@@ -268,6 +268,50 @@ NetworkPolicy, and no other NetworkPolicy that selects the relay pods allows
 more. NetworkPolicies add up, so this chart's policy cannot narrow another
 one. Restart the relay Deployment after rotating its TLS Secret.
 
+### Cyber scope gateway
+
+Off by default, and with it off nothing of the Cyber flavor is rendered. With
+`global.cyberGateway.enabled: true`, the chart runs one scope gateway
+(`openhands-cyber-gateway`, `python -m server.cyber.gateway`) from the image
+named in `global.cyberGateway.image`. It is the only way out of a security
+test's sandbox: it lets each test reach the one hostname that was verified for
+it, with read-only requests at a limited rate, and cuts a test off when it is
+stopped.
+
+What the chart renders:
+
+- The gateway Deployment (one replica: a test's request rate is counted in the
+  gateway's memory) and a ClusterIP Service. No Ingress routes to it. The
+  gateway gets the app's env, because it reads the app's database and asks
+  runtime-api which pod a test's sandbox is. Its CA comes from an existing
+  Secret (`global.cyberGateway.ca.existingSecret`) with two keys:
+  `mitmproxy-ca.pem` (key and certificate, mounted read-only on the gateway
+  only) and `mitmproxy-ca-cert.pem` (the certificate alone).
+- `CYBER_SANDBOX_SPEC_ID`, `CYBER_EGRESS_GROUP`, `CYBER_GATEWAY_PROXY_URL` and
+  `CYBER_GATEWAY_CA_PEM` (the certificate, from the Secret) on the app.
+- A NetworkPolicy that admits only sandbox pods of the egress group
+  `global.cyberGateway.egressGroup` to the gateway.
+- A NetworkPolicy for those sandbox pods that allows the gateway, cluster DNS,
+  the ingress controller and the bundled LiteLLM (the last three as
+  `sandboxNetworkPolicy` sets them), plus
+  `global.cyberGateway.sandboxExtraEgress`, and nothing else. When
+  `sandboxNetworkPolicy.enabled` is true, the general sandbox policy, which
+  allows the internet, leaves the group out.
+
+What the chart does not do, and the installation must:
+
+- Create the sandbox spec `global.cyberGateway.sandboxSpecId` in runtime-api
+  (a warm runtime configuration with the security-test image) and put it in
+  the egress group. Enable `runtime-api.podIdentity.enabled`.
+- Enforce NetworkPolicy. Policies add up, so any other policy that selects
+  sandbox pods and allows more than the list above must exclude the group.
+  Without that, a security test's sandbox can reach the internet past the
+  gateway.
+
+Rendering fails if `env.CYBER_LOCAL_TEST_HOSTNAMES` is set. It stands in for a
+domain's DNS verification on a developer's machine and no deployment may carry
+it.
+
 ### TLS and Certificate Configuration
 
 The chart supports two methods for TLS configuration:
