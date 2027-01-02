@@ -85,6 +85,26 @@ own `ingress.host`, no `lockToCloud`, and `staticServer.authRequired` is unset.
 Set `authRequired` to `true` to keep the API key screen, or to `false` to accept
 the new default.
 
+### Serving the UI at extra paths
+
+`staticServer.extraMounts` lists extra paths the same build is served at, next
+to `basePath`. Each entry is passed to `static-server.mjs` as
+`--extra-mount <path>`, and a UI opened at such a path keeps its links under
+it. The list is empty by default.
+
+```yaml
+agent-canvas:
+  staticServer:
+    basePath: /canvas
+    extraMounts:
+      - /code
+```
+
+The umbrella `openhands` chart also routes each extra path on the Canvas
+ingress to this service and sets `AGENT_CANVAS_EXTRA_MOUNTS` on the app, so
+sign-in can return to those paths. The image must support `--extra-mount`;
+an older image does not know the option and fails to start.
+
 ### Disabling telemetry
 
 `staticServer.disableTelemetry` (default `true`) sets
