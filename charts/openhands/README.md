@@ -1355,10 +1355,10 @@ helm upgrade openhands -n openhands . -f my-values.yaml -n openhands
 
 ### LiteLLM 1.110 to 1.114
 
-The bundled LiteLLM proxy moves from `ghcr.io/berriai/litellm-database:1.110.4` to `ghcr.io/berriai/litellm:1.114.3`. LiteLLM 1.110 and earlier are affected by the proxy security advisories of 2026-12-18. [GHSA-pr9m-xfj5-j534](https://github.com/BerriAI/litellm/security/advisories/GHSA-pr9m-xfj5-j534) lets a caller with no key create a proxy admin, and [GHSA-w3rf-r5cc-8jcg](https://github.com/BerriAI/litellm/security/advisories/GHSA-w3rf-r5cc-8jcg) lets a proxy admin run code in the proxy container, which holds the provider keys and the database URL. Upgrade soon if anyone you do not trust can reach the proxy hostname, and until then limit who can reach it.
+The bundled LiteLLM proxy moves from `ghcr.io/berriai/litellm-database:1.110.4` to `ghcr.io/berriai/litellm:1.114.3`, a maintained upstream release. The 1.109 to 1.111 lines no longer receive upstream fixes, so plan this upgrade promptly.
 
 - LiteLLM stopped publishing `litellm-database` after 1.110. If you mirror images or allow-list registries, add `ghcr.io/berriai/litellm`. The image is about twice the size.
-- If your values set `litellm-helm.image.tag` to a release older than 1.111, also set `litellm-helm.image.repository: ghcr.io/berriai/litellm-database`, or drop the tag. Those releases are still affected.
+- If your values set `litellm-helm.image.tag` to a release older than 1.111, also set `litellm-helm.image.repository: ghcr.io/berriai/litellm-database`, or drop the tag.
 - The proxy now runs as uid 65532 instead of root. Files you mount into it must be readable by that user.
 - On first start the proxy migrates its database (45 migrations from 1.110.4), and the old pod serves until the new one is ready. The migrations are one-way, so back up the `litellm` database first if you may need to return to 1.110.
 

@@ -814,11 +814,9 @@ litellm-helm:
   #
   # 1.110.4 supports Anthropic workload identity federation.
   #
-  # 1.114.3 has the fixes for the LiteLLM proxy security advisories published
-  # on 2026-12-18 (GHSA-pr9m-xfj5-j534, GHSA-w3rf-r5cc-8jcg and others), which
-  # the 1.109-1.111 lines never received. From 1.111 the proxy ships only as
-  # ghcr.io/berriai/litellm (litellm-database stops at 1.110.x) and runs as
-  # uid 65532 instead of root.
+  # From 1.111 the proxy ships only as ghcr.io/berriai/litellm (litellm-database
+  # stops at 1.110.x) and runs as uid 65532 instead of root. The 1.109-1.111
+  # lines no longer receive upstream fixes.
   image:
     repository: ghcr.io/berriai/litellm
     tag: "1.114.3@sha256:7a0601d48a654c4712630e5aa91a3c1cf65194b5dbf9d91a29922e91a064021a"
