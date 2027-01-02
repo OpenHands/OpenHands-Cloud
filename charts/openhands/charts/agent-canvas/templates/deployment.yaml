@@ -50,6 +50,10 @@ spec:
             - /opt/agent-canvas/frontend
             - --base-path
             - {{ .Values.staticServer.basePath | quote }}
+            {{- range .Values.staticServer.extraMounts }}
+            - --extra-mount
+            - {{ . | quote }}
+            {{- end }}
             {{- if .Values.staticServer.authRequired }}
             - --auth-required
             {{- end }}

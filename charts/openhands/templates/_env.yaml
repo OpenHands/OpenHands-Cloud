@@ -32,6 +32,13 @@
 {{- end }}
 - name: OPENHANDS_ENTERPRISE_RELEASE
   value: {{ .Chart.Version | quote }}
+{{- $agentCanvas := index .Values "agent-canvas" | default dict }}
+{{- $agentCanvasMounts := ($agentCanvas.staticServer | default dict).extraMounts }}
+{{- if and $agentCanvas.enabled $agentCanvasMounts }}
+{{- /* The extra paths Agent Canvas is served at, so sign-in can return there. */}}
+- name: AGENT_CANVAS_EXTRA_MOUNTS
+  value: {{ join "," $agentCanvasMounts | quote }}
+{{- end }}
 {{- /*
     Only the app-server startup lifespan reads these, so the copies that land in
     the maintenance CronJobs sharing this block are inert -- those run standalone

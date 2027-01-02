@@ -1,0 +1,71 @@
+suite: agent canvas extra mounts
+templates:
+  - ingress-agent-canvas.yaml
+  - charts/agent-canvas/templates/deployment.yaml
+  - deployment.yaml
+  # deployment.yaml unconditionally checksums this ConfigMap into its pod
+  # annotations, so it must be compiled alongside it for the render to succeed.
+  - litellm-config-script.yaml
+set:
+  enabled: true
+  ingress.enabled: true
+  ingress.host: app.example.com
+tests:
+  - it: serves Agent Canvas only at /canvas by default
+    asserts:
+      - template: ingress-agent-canvas.yaml
+        lengthEqual:
+          path: spec.rules[0].http.paths
+          count: 1
+      - template: charts/agent-canvas/templates/deployment.yaml
+        notContains:
+          path: spec.template.spec.containers[0].args
+          content: --extra-mount
+      - template: deployment.yaml
+        notExists:
+          path: spec.template.spec.containers[0].env[?(@.name=="AGENT_CANVAS_EXTRA_MOUNTS")]
+
+  - it: serves the same build at each extra mount and tells the app about them
+    set:
+      agent-canvas.staticServer.extraMounts: [/code, /finance]
+    asserts:
+      - template: ingress-agent-canvas.yaml
+        equal:
+          path: spec.rules[0].http.paths[0].path
+          value: /canvas
+      - template: ingress-agent-canvas.yaml
+        contains:
+          path: spec.rules[0].http.paths
+          content:
+            path: /code
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-canvas
+                port:
+                  number: 8000
+      - template: ingress-agent-canvas.yaml
+        contains:
+          path: spec.rules[0].http.paths
+          content:
+            path: /finance
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-canvas
+                port:
+                  number: 8000
+      - template: charts/agent-canvas/templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].args
+          content: /code
+      - template: charts/agent-canvas/templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].args
+          content: /finance
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AGENT_CANVAS_EXTRA_MOUNTS
+            value: /code,/finance
