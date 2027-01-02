@@ -2217,6 +2217,12 @@ agent-canvas:
 
   staticServer:
     basePath: /canvas
+    # Extra paths that serve the same Agent Canvas build as basePath, such as
+    # /code. Each one gets an ingress path to the agent-canvas service, is
+    # passed to static-server as --extra-mount, and is named to the app in
+    # AGENT_CANVAS_EXTRA_MOUNTS so sign-in can return there. Needs an Agent
+    # Canvas image that supports --extra-mount. Empty serves basePath only.
+    extraMounts: []
     # Disable PostHog product telemetry in the pre-built canvas frontend at
     # runtime, via AGENT_CANVAS_DISABLE_TELEMETRY=1. Defaults to true for
     # self-hosted deployments; a SaaS deployment can override to false.

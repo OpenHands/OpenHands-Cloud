@@ -50,6 +50,10 @@ ingress:
 staticServer:
   authRequired: true
   basePath: /canvas
+  # Extra paths that serve the same build as basePath, such as /code. Each is
+  # passed as `--extra-mount <path>` to static-server.mjs, which needs an
+  # Agent Canvas image that supports the flag. Empty serves basePath only.
+  extraMounts: []
   # When true, sets AGENT_CANVAS_DISABLE_TELEMETRY=1 on the container, which
   # static-server.mjs reads to inject window.__AGENT_CANVAS_DO_NOT_TRACK__ so
   # the pre-built frontend disables all PostHog product telemetry (including the

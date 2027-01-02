@@ -1,6 +1,7 @@
 {{- /*
   The path must match the frontend bundle's basename and static-server's
-  --base-path.
+  --base-path. Each of agent-canvas.staticServer.extraMounts is another path
+  to the same service, which serves the same build there.
 */}}
 {{- $agentCanvas := index .Values "agent-canvas" -}}
 {{- $ingress := $agentCanvas.ingress -}}
@@ -52,5 +53,14 @@ spec:
             name: agent-canvas
             port:
               number: {{ default 8000 (index $agentCanvas "service" "port") }}
+      {{- range $agentCanvas.staticServer.extraMounts }}
+      - path: {{ . | quote }}
+        pathType: Prefix
+        backend:
+          service:
+            name: agent-canvas
+            port:
+              number: {{ default 8000 (index $agentCanvas "service" "port") }}
+      {{- end }}
 {{- end }}
 {{- end }}
